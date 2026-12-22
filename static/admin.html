@@ -205,6 +205,7 @@
     <div class="tabs">
       <div class="tab active" onclick="switchTab('tab-anketa', this)">Анкета</div>
       <div class="tab" onclick="switchTab('tab-docs', this)">Документы и Данные</div>
+      <div class="tab" onclick="switchTab('tab-court', this)">Выгрузка для суда</div>
     </div>
 
     <div id="tab-anketa" class="tab-content active">
@@ -380,6 +381,32 @@
 
     </div>
 
+    <div id="tab-court" class="tab-content">
+
+      <div class="data-block" id="block-court-gen">
+        <div class="data-block-header" onclick="toggleBlock('block-court-gen')">
+          <span>Генерация документов</span> <span>▼</span>
+        </div>
+        <div class="data-block-body">
+          <div id="court-checklist" style="font-size:13px; line-height:1.5; margin-bottom:12px; padding:10px; border-radius:8px; background:#fffbe6; border:1px solid #e6d878; color:#666;">Загрузка чек-листа…</div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button class="btn-extract" style="background:#4CAF50; color:#fff;" onclick="generateCourtDoc('spisok_kreditorov', this)">📑 Список кредиторов и должников</button>
+            <button class="btn-extract" style="background:#9aa5b1; color:#fff; cursor:not-allowed;" disabled title="Следующий этап">🏠 Опись имущества (скоро)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="data-block" id="block-court-docs">
+        <div class="data-block-header" onclick="toggleBlock('block-court-docs')">
+          <span>Сгенерированные документы</span> <span>▼</span>
+        </div>
+        <div class="data-block-body">
+          <ul id="docs-court" style="list-style:none; padding:0; margin:0;"></ul>
+        </div>
+      </div>
+
+    </div>
+
     <div class="lead-detail-row" style="margin-top: 30px;">
       <div class="lead-detail-label">Статус лида</div>
       <select class="status-select" id="modal-status" onchange="changeStatus()">
@@ -531,6 +558,7 @@
     // Загружаем данные блоков и документы
     loadLeadBlocks(lead);
     loadDocuments();
+    loadCourtTab();
   }
 
   function closeModal(e) {
@@ -1088,6 +1116,98 @@
       });
     } catch (e) {
       console.log("Ошибка загрузки документов:", e);
+    }
+  }
+
+  // --- ВЫГРУДКА ДЛЯ СУДА ---
+
+  function courtDocButtonBusy(btn, busy) {
+    if (busy) { btn.dataset.orig = btn.innerHTML; btn.disabled = true; btn.innerHTML = "⏳ Генерация…"; }
+    else { btn.disabled = false; btn.innerHTML = btn.dataset.orig || btn.innerHTML; }
+  }
+
+  function loadCourtTab() {
+    loadCourtChecklist();
+    loadCourtDocs();
+  }
+
+  async function loadCourtChecklist() {
+    const box = document.getElementById("court-checklist");
+    if (!box || !activeLeadId) return;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/checklist`);
+      const data = await res.json();
+      let html;
+      if (data.complete) {
+        box.style.background = "#e8f5e9"; box.style.borderColor = "#81c784"; box.style.color = "#1b5e20";
+        html = "✅ Обязательные данные для генерации заполнены.";
+      } else {
+        box.style.background = "#fdecea"; box.style.borderColor = "#e57373"; box.style.color = "#8b1a1a";
+        html = "⚠ Не заполнены обязательные поля: <b>" + data.missing_human.join(", ") + "</b>. Генерация заблокирована — заполните данные лида.";
+      }
+      if (data.warn_human && data.warn_human.length) {
+        html += "<br>Рекомендуем дополнить: " + data.warn_human.join(", ") + ".";
+      }
+      box.innerHTML = html;
+    } catch (e) {
+      box.innerHTML = "Не удалось получить чек-лист: " + e.message;
+    }
+  }
+
+  async function loadCourtDocs() {
+    const list = document.getElementById("docs-court");
+    if (!list || !activeLeadId) return;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/documents`);
+      const data = await res.json();
+      list.innerHTML = "";
+      const courtDocs = (data.documents || []).filter(d => d.block_type === "court");
+      if (!courtDocs.length) {
+        list.innerHTML = "<li style=\"color:#999; font-size:13px;\">Сгенерированных документов пока нет.</li>";
+        return;
+      }
+      courtDocs.forEach(doc => {
+        const fileName = doc.doc_title || doc.file_path.split('/').pop() || doc.file_path.split('\\').pop();
+        const li = document.createElement("li");
+        li.innerHTML = `
+          <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">⚖️ ${fileName}</span>
+          <div style="display:flex; gap:5px;">
+            <a href="${API_URL}/api/admin/documents/${doc.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
+            <button onclick="deleteDoc(${doc.id})" style="padding:6px 10px; background:#ffcccc; color:red; border:none; border-radius:4px; cursor:pointer;">✖</button>
+          </div>`;
+        list.appendChild(li);
+      });
+    } catch (e) {
+      console.log("Ошибка загрузки судебных документов:", e);
+    }
+  }
+
+  async function generateCourtDoc(docType, btn) {
+    courtDocButtonBusy(btn, true);
+    try {
+      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ doc_type: docType })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        let msg = "Документ сгенерирован и сохранён в папке лида.";
+        if (data.warn_human && data.warn_human.length) msg += "\nСоветуем дополнить: " + data.warn_human.join(", ");
+        alert(msg);
+        loadCourtDocs();
+      } else {
+        const det = data.detail;
+        const msg = typeof det === "string" ? det
+                  : (det && det.missing_human) ? "Не заполнены: " + det.missing_human.join(", ")
+                  : (det && det.message) || "HTTP " + res.status;
+        alert("Не сгенерировано: " + msg);
+        loadCourtChecklist();
+      }
+    } catch (e) {
+      alert("Ошибка генерации: " + e.message);
+    } finally {
+      courtDocButtonBusy(btn, false);
     }
   }
 
