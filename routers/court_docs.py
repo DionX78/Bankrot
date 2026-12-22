@@ -17,10 +17,12 @@ import leads
 router = APIRouter(prefix="/api/admin/leads/{lead_id}/court_docs")
 
 # Поля, без которых форма не заполнится корректно (в форме они «обязательно»).
-CRITICAL_FIELDS = ["fam", "im", "dob", "snils", "id_doc_type", "id_doc_number"]
+# СНИЛС — тоже обязательное поле формы, но его нет ни в блоке 0, ни в КИ:
+# генерацию не блокируем, поле остаётся пустым (юрист впишет из СНИЛС клиента).
+CRITICAL_FIELDS = ["fam", "im", "dob", "id_doc_type", "id_doc_number"]
 
 # Необязательные, но обычно нужные поля — только предупреждение.
-WARN_FIELDS = ["inn", "pob", "otch"]
+WARN_FIELDS = ["inn", "pob", "otch", "snils"]
 
 _HUMAN = {
     "fam": "фамилия",
@@ -51,11 +53,17 @@ def checklist(doc_type, lead_data):
     if not mapping.has_address(info):
         missing.append("address")
     warn = [f for f in WARN_FIELDS if not info.get(f)]
+    loans = mapping.loans_nonip(lead_data)
+    taxes = mapping.taxes_nonip(lead_data)
+    creditors_empty = not (loans or taxes
+                           or mapping.loans_ip(lead_data) or mapping.taxes_ip(lead_data))
     return {
         "missing": missing,
         "missing_human": [_HUMAN.get(f, f) for f in missing],
         "warn_human": [_HUMAN.get(f, f) for f in warn],
         "complete": not missing,
+        "creditors": {"loans": len(loans), "taxes": len(taxes),
+                      "empty": creditors_empty},
     }
 
 

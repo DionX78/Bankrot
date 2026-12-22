@@ -1145,6 +1145,9 @@
         box.style.background = "#fdecea"; box.style.borderColor = "#e57373"; box.style.color = "#8b1a1a";
         html = "⚠ Не заполнены обязательные поля: <b>" + data.missing_human.join(", ") + "</b>. Генерация заблокирована — заполните данные лида.";
       }
+      if (data.creditors && data.creditors.empty) {
+        html += "<br>⚠ Блок «Кредиторы» пуст: в форме будет пометка «отсутствуют». Если долги есть — заполните блок 1 на вкладке «Документы и Данные» и сохраните.";
+      }
       if (data.warn_human && data.warn_human.length) {
         html += "<br>Рекомендуем дополнить: " + data.warn_human.join(", ") + ".";
       }
@@ -1185,6 +1188,18 @@
   async function generateCourtDoc(docType, btn) {
     courtDocButtonBusy(btn, true);
     try {
+      // Предварительный чек-лист: обязательные поля и заполненность блока 1
+      const resC = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/checklist`);
+      const chk = await resC.json();
+      if (!chk.complete) {
+        alert("Не заполнены обязательные поля:\n\n• " + chk.missing_human.join("\n• ") + "\n\nЗаполните данные лида.");
+        loadCourtChecklist();
+        return;
+      }
+      if (chk.creditors && chk.creditors.empty && docType === "spisok_kreditorov") {
+        const ok = confirm("Блок «Кредиторы» пуст.\n\nЕсли кредиторов и обязательных платежей действительно нет — жмите OK, в форме будет пометка «отсутствуют».\nЕсли долги есть — заполните блок 1 на вкладке «Документы и Данные» и сохраните.");
+        if (!ok) return;
+      }
       const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

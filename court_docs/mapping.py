@@ -6,7 +6,7 @@
 (кириллица и латиница — так пишут разные конвейеры извлечения).
 Если структура extracted когда-нибудь поменяется — правится только этот файл.
 """
-
+import re
 
 # --- вспомогательные ---------------------------------------------------------
 
@@ -68,13 +68,15 @@ PERSONAL_KEYS = {
     "fam":            ["фамилия", "fam", "last_name", "surname", "family_name", "last"],
     "im":             ["имя", "im", "first_name", "given_name", "firstname"],
     "otch":           ["отчество", "otch", "middle_name", "patronymic", "second_name"],
+    "fio_full":       ["fio", "фио", "full_name", "name_full"],
+    "passport_full":  ["passport_full", "паспорт полностью"],
     "former_names":   ["прежние", "former_names", "previous_names", "прежние фамилии"],
     "dob":            ["дата рождения", "дата_рождения", "dob", "birth_date", "birthday"],
     "pob":            ["место рождения", "место_рождения", "pob", "birth_place", "place_of_birth"],
     "snils":          ["снилс", "snils", "snils_number"],
     "inn":            ["инн", "inn", "inn_fl", "tax_id"],
     "id_doc_type":    ["вид документа", "вид_документа", "doc_type", "id_type", "document_type", "документ удостоверяющий личность"],
-    "id_doc_number":  ["серия и номер", "серия, номер", "doc_number", "passport_number", "id_number", "серия (при наличии) и номер", "паспорт"],
+    "id_doc_number":  ["серия и номер", "серия, номер", "doc_number", "passport_number", "id_number", "серия (при наличии) и номер", "паспорт", "passport_num"],
     "addr_region":    ["субъект", "регион", "region", "addr_region"],
     "addr_district":  ["район", "district", "addr_district"],
     "addr_city":      ["город", "city", "addr_city"],
@@ -109,6 +111,72 @@ def _personal_sources(lead_data):
     return srcs
 
 
+def _split_fio(fio):
+    """'БАРИНОВА ИРИНА ЛЬВОВНА' → (фамилия, имя, отчество). Пусто, если слов < 2."""
+    parts = str(fio or "").split()
+    if len(parts) < 2:
+        return "", "", ""
+    fam, im = parts[0], parts[1]
+    return fam, im, (parts[2] if len(parts) > 2 else "")
+
+
+def _doc_type_from_full(passport_full):
+    """'Паспорт гражданина РФ 4611 764390, выдан ...' → вид документа."""
+    s = str(passport_full or "").strip()
+    if not s:
+        return ""
+    head = re.split(r"[,\d]", s)[0].strip()
+    return head or "Паспорт гражданина РФ"
+
+
+def parse_address(full):
+    """Полная строка адреса → компоненты формы.
+
+    '142110, РОССИЯ, Московская область, Подольск, КИРОВА УЛ, д. 25, кв. 4'
+    → субъект/город/улица/дом/квартира. Нестрогая эвристика: индекс и страну
+    пропускаем, нераспознанные токены идут в город, затем в населённый пункт.
+    """
+    comps = {"addr_region": "", "addr_district": "", "addr_city": "",
+             "addr_settlement": "", "addr_street": "", "addr_house": "",
+             "addr_building": "", "addr_apartment": ""}
+    if not full:
+        return comps
+    tokens = [t.strip() for t in str(full).split(",") if t.strip()]
+    for t in tokens:
+        tl = t.lower()
+        if re.fullmatch(r"\d{4,6}", t) or tl in ("россия", "российская федерация", "рф"):
+            continue
+        if not comps["addr_house"] and re.match(r"^(д\.|дом)\s*", tl):
+            comps["addr_house"] = re.sub(r"^(д\.|дом)\s*", "", t, flags=re.I).strip()
+            continue
+        if not comps["addr_building"] and re.match(r"^(корп\.|к\.|стр\.)\s*", tl):
+            comps["addr_building"] = re.sub(r"^(корп\.|к\.|стр\.)\s*", "", t, flags=re.I).strip()
+            continue
+        if not comps["addr_apartment"] and re.match(r"^(кв\.|квартира)\s*", tl):
+            comps["addr_apartment"] = re.sub(r"^(кв\.|квартира)\s*", "", t, flags=re.I).strip()
+            continue
+        if not comps["addr_street"] and re.search(r"(ул\.|улица|просп\.|проспект|пр-т|пр\.|пер\.|переулок|проезд|бул\.|бульвар|шоссе|наб\.|набережная|дорога)", tl):
+            comps["addr_street"] = t
+            continue
+        if not comps["addr_district"] and re.search(r"(район|р-н)", tl):
+            comps["addr_district"] = t
+            continue
+        if not comps["addr_region"] and re.search(r"(область|обл\.|обл\b|край|республика|автономн|ао\b|москва|санкт-петербург|севастополь|югра|ханты|ямало)", tl):
+            comps["addr_region"] = t
+            continue
+        if re.match(r"^(г\.|город)\s*", tl):
+            comps["addr_city"] = re.sub(r"^(г\.|город)\s*", "", t, flags=re.I).strip()
+            continue
+        if re.match(r"^(с\.|п\.|пгт|ст\.\s*|пос\.)", tl):
+            comps["addr_settlement"] = re.sub(r"^(с\.|п\.|пгт|ст\.|пос\.)\s*", "", t, flags=re.I).strip()
+            continue
+        if not comps["addr_city"]:
+            comps["addr_city"] = t
+        elif not comps["addr_settlement"]:
+            comps["addr_settlement"] = t
+    return comps
+
+
 def personal(lead_data):
     """Собирает персональные данные лида в плоский словарь."""
     srcs = _personal_sources(lead_data)
@@ -120,7 +188,27 @@ def personal(lead_data):
                 out[field] = _s(v)
                 break
         out.setdefault(field, "")
-    # Если компонентов адреса нет, но есть полный адрес — кладём его целиком
+
+    # ФИО в блоке 0 хранится одной строкой (fio) — разбираем на части.
+    if not (out.get("fam") and out.get("im")):
+        fam, im, otch = _split_fio(out.get("fio_full"))
+        out["fam"] = out["fam"] or fam
+        out["im"] = out["im"] or im
+        out["otch"] = out["otch"] or otch
+
+    # Паспорт: серия/номер отдельным полем, вид документа — из полной строки.
+    if out.get("passport_full") and not out.get("id_doc_type"):
+        out["id_doc_type"] = _doc_type_from_full(out.get("passport_full"))
+    if out.get("id_doc_number") and not out.get("id_doc_type"):
+        out["id_doc_type"] = "Паспорт гражданина РФ"
+
+    # Адрес: полный строкой — разбираем на компоненты формы.
+    if out.get("address_full"):
+        comps = parse_address(out["address_full"])
+        for k, v in comps.items():
+            if v:
+                out[k] = out.get(k) or v
+    # Если компонентов так и нет, но есть полный адрес — кладём целиком
     # в «субъект РФ» как запасной вариант; юрист поправит руками.
     if not any(out.get(c) for c in _ADDR_COMPONENTS) and out.get("address_full"):
         out["addr_region"] = out["address_full"]
@@ -191,15 +279,15 @@ def basis(rec):
 
 
 def money_total(rec):
-    return _s(_first(rec, ["total", "amount", "сумма", "total_debt", "sum_total"]))
+    return _s(_first(rec, ["total_amount", "total", "amount", "сумма", "total_debt"]))
 
 
 def money_debt(rec):
-    return _s(_first(rec, ["overdue", "overdue_amount", "задолженность", "debt", "просрочка"]))
+    return _s(_first(rec, ["debt_amount", "overdue", "overdue_amount", "задолженность", "debt", "просрочка"]))
 
 
 def money_sanctions(rec):
-    return _s(_first(rec, ["penalty", "penalties", "sanctions", "санкции", "штрафы", "fine", "peni"]))
+    return _s(_first(rec, ["penalties", "penalty", "sanctions", "санкции", "штрафы", "fine", "peni"]))
 
 
 def tax_name(rec):
@@ -211,8 +299,8 @@ def tax_name(rec):
 
 
 def tax_due(rec):
-    return _s(_first(rec, ["amount", "недоимка", "сумма", "due", "total"]))
+    return _s(_first(rec, ["debt_amount", "amount", "недоимка", "сумма", "due", "total"]))
 
 
 def tax_sanctions(rec):
-    return _s(_first(rec, ["penalty", "penalties", "sanctions", "штрафы", "пени", "санкции", "fine"]))
+    return _s(_first(rec, ["penalties", "penalty", "sanctions", "штрафы", "пени", "санкции", "fine"]))
