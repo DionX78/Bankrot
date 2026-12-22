@@ -389,18 +389,15 @@
           <span>Генерация документов для суда</span> <span>▼</span>
         </div>
         <div class="data-block-body">
-          <div class="block-hint"><b>Зачем блок:</b> готовые документы для суда по официальным формам: список кредиторов и должников — приложение № 1, опись имущества — приложение № 2 к приказу Минэкономразвития № 530 (для внесудебного банкротства — приказ № 497). Реквизиты — из блока 0, долги — из блока 1. Повторное формирование перезаписывает прежний файл. Готовый файл проверяйте перед отправкой в суд.</div>
-          <div id="court-checklist" style="font-size:13px; line-height:1.5; margin-bottom:12px; padding:10px; border-radius:8px; background:#fffbe6; border:1px solid #e6d878; color:#666;">Загрузка чек-листа…</div>
-
-          <div class="block-actions" style="border:1px solid #e0e6ef; border-radius:8px; padding:12px; margin-bottom:0;">
+          <div class="block-actions" style="margin-bottom:0;">
             <button class="btn-extract" onclick="generateCourtDoc('spisok_kreditorov', this)">📑 Сформировать список кредиторов и должников</button>
           </div>
-          <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin-top:8px;">Загрузка…</div>
+          <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin-bottom:15px;">Загрузка…</div>
 
-          <div class="block-actions" style="border:1px solid #e0e6ef; border-radius:8px; padding:12px; margin-bottom:0;">
+          <div class="block-actions" style="margin-bottom:0;">
             <button class="btn-extract" disabled style="opacity:0.55; cursor:not-allowed;" title="Следующий этап разработки">🏠 Сформировать опись имущества</button>
           </div>
-          <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; margin-top:8px; color:#888;">Документ в разработке: будет собираться из блока «Имущество».</div>
+          <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; color:#888;">Документ в разработке: будет собираться из блока «Имущество».</div>
         </div>
       </div>
 
@@ -1147,41 +1144,38 @@
   }
 
   async function loadCourtChecklist() {
-    const box = document.getElementById("court-checklist");
-    if (!box || !activeLeadId) return;
+    // Только загрузка данных для карточек; отдельная плашка сверху больше не используется.
+    if (!activeLeadId) return;
     try {
       const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/checklist`);
-      const data = await res.json();
-      courtChecklist = data;
-      const issues = courtIssues(data);
-      const errors = issues.filter(i => i.level === "error");
-      const warns = issues.filter(i => i.level === "warn");
-      if (errors.length) {
-        box.style.background = "#fdecea"; box.style.borderColor = "#e57373"; box.style.color = "#8b1a1a";
-        box.innerHTML = "⛔ Генерация заблокирована — не заполнены обязательные поля:<br>• " + errors.map(i => i.text).join("<br>• ");
-      } else if (warns.length) {
-        box.style.background = "#fff8e1"; box.style.borderColor = "#ffd54f"; box.style.color = "#7a5c00";
-        box.innerHTML = "🟡 Генерация возможна, но рекомендуется дополнить:<br>• " + warns.map(i => i.text).join("<br>• ");
-      } else {
-        box.style.background = "#e8f5e9"; box.style.borderColor = "#81c784"; box.style.color = "#1b5e20";
-        box.innerHTML = "✅ Данные для генерации заполнены.";
-      }
+      courtChecklist = await res.json();
     } catch (e) {
-      box.innerHTML = "Не удалось получить чек-лист: " + e.message;
+      courtChecklist = null;
+      console.log("Ошибка загрузки чек-листа:", e);
     }
   }
+
+  const COURT_DOC_INFO = {
+    spisok_kreditorov: "Официальная форма — приложение № 1 к приказу Минэкономразвития № 530 (разделы I–IV). Приложение к заявлению о банкротстве."
+  };
 
   function renderCourtDocCard(docType, docs) {
     const info = document.getElementById("court-info-" + docType);
     if (!info) return;
-    // Показываем ТОЛЬКО специфику этого документа (info).
-    // Все предупреждения (warn/error) уже выведены в общей плашке чек-листа.
-    const issues = courtIssues(courtChecklist || {}).filter(i => i.doc === docType);
-    const infos = issues.filter(i => i.level === "info");
+    const issues = courtIssues(courtChecklist || {});
+    const errors = issues.filter(i => i.level === "error");
+    const warns = issues.filter(i => i.level === "warn");
+    const infos = issues.filter(i => i.level === "info" && i.doc === docType);
 
-    let html = "";
+    let html = "<div style=\"color:#666;\">" + (COURT_DOC_INFO[docType] || "") + "</div>";
+    if (errors.length) {
+      html += "<div style=\"color:#8b1a1a; margin-top:4px;\">⛔ " + errors.map(i => i.text).join("; ") + "</div>";
+    }
+    if (warns.length) {
+      html += "<div style=\"color:#7a5c00; margin-top:4px;\">🟡 " + warns.map(i => i.text).join("; ") + "</div>";
+    }
     if (infos.length) {
-      html += "<div style=\"color:#1b5e20;\">" + infos.map(i => i.text).join("; ") + "</div>";
+      html += "<div style=\"color:#1b5e20; margin-top:4px;\">✔ " + infos.map(i => i.text).join("; ") + "</div>";
     }
     if (docs.length) {
       html += "<ul class=\"docs-list\" style=\"margin-top:8px;\">" + docs.map(d => {
