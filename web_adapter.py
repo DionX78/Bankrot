@@ -29,6 +29,10 @@ from extractors import gateway
 
 app = FastAPI(title="Web Widget Adapter")
 
+# Выгрузка для суда: генерация документов по шаблонам
+from routers.court_docs import router as court_docs_router
+app.include_router(court_docs_router)
+
 # Разрешаем CORS (чтобы виджет мог работать с любого домена)
 app.add_middleware(
     CORSMiddleware,
