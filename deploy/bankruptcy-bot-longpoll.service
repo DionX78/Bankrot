@@ -1,0 +1,13 @@
+[Unit]
+Description=Bankruptcy VK bot (Long Poll)
+After=network.target
+
+[Service]
+User=www-data
+WorkingDirectory=/var/www/bankruptcy_bot
+ExecStart=/var/www/bankruptcy_bot/venv/bin/python bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

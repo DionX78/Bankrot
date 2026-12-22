@@ -1,0 +1,13 @@
+[Unit]
+Description=Bankruptcy VK bot (Callback API, uvicorn)
+After=network.target
+
+[Service]
+User=www-data
+WorkingDirectory=/var/www/bankruptcy_bot
+ExecStart=/var/www/bankruptcy_bot/venv/bin/uvicorn callback_adapter:app --host 127.0.0.1 --port 8011
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

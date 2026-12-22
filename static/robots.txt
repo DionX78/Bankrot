@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /bankrot_admin/
+Disallow: /bankrot_api/
+Disallow: /bankrot_demo/admin.html

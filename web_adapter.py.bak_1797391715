@@ -1,0 +1,868 @@
+# -*- coding: utf-8 -*-
+import uuid
+import json
+import os
+import subprocess
+import tempfile
+import time
+import ocr  # оставлен для совместимости; новый путь — через doc_reader
+import doc_reader
+import doc_chunker
+from doc_reader import DocReaderError
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+import uvicorn
+import os
+
+import config
+import core
+import leads
+import stt
+import llm
+import vk_adapter
+
+import hashlib
+import re
+import egrul
+from extractors.common import extract_is_empty as _extract_is_empty
+from extractors import gateway
+
+app = FastAPI(title="Web Widget Adapter")
+
+def _extract_is_empty(data):
+    """True, если во всех списках результата нет ни одной записи."""
+    if not isinstance(data, dict):
+        return True
+    return not any(isinstance(v, list) and v for v in data.values())
+
+# Разрешаем CORS (чтобы виджет мог работать с любого домена)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.post("/api/chat")
+async def chat_endpoint(request: Request):
+    """Принимает текст от виджета, возвращает ответ бота."""
+    try:
+        data = await request.json()
+        user_id = data.get("user_id") or "web_" + str(uuid.uuid4())
+        text = data.get("text", "").strip()
+        
+        if not text:
+            raise HTTPException(status_code=400, detail="Empty text")
+
+        # Получаем или создаем сессию для веб-пользователя
+        session = core.get_session(user_id)
+        
+        # Вызываем универсальное ядро
+        messages, lead = core.respond(session, text, user_id=user_id)
+        
+        # Если собрали лид, отправляем его админу в ВК (пока так)
+        if lead:
+            leads.save_lead(user_id, lead)
+            # Используем существующую функцию отправки из vk_adapter
+            try:
+                vk = vk_adapter.make_vk()
+                vk_adapter.notify_admin(vk, user_id, lead)
+                print(f"Лид с сайта отправлен в ВК: {lead.get('name')}")
+            except Exception as e:
+                print(f"Не удалось отправить лид в ВК: {e}")
+
+        # Формируем ответ для виджета (передаем и текст, и клавиатуру)
+        return {
+            "user_id": user_id,
+            "messages": [{"text": m["text"], "keyboard": m.get("keyboard")} for m in messages]
+        }
+    except Exception as e:
+        print(f"Ошибка API чата: {e}")
+        return {"messages": [{"text": "Произошла ошибка на сервере. Попробуйте позже."}]}
+
+
+@app.get("/api/history")
+async def get_history(user_id: str):
+    """Возвращает историю диалога для восстановления на странице."""
+    session = core.get_session(user_id)
+    history = session.get("history", [])
+    # Преобразуем историю в формат, понятный виджету
+    messages = []
+    for msg in history:
+        is_bot = msg["role"] == "assistant"
+        messages.append({"text": msg["content"], "is_bot": is_bot})
+    return {"messages": messages}
+
+# --- API ДЛЯ ЛИЧНОГО КАБИНЕТА ---
+from pydantic import BaseModel
+import hashlib
+
+class LoginData(BaseModel):
+    email: str
+    password: str
+
+@app.post("/api/admin/login")
+async def admin_login(data: LoginData):
+    lawyer = leads.get_lawyer_by_email(data.email)
+    if not lawyer:
+        raise HTTPException(status_code=401, detail="Неверный email или пароль")
+    
+    pwd_hash = hashlib.sha256(data.password.encode()).hexdigest()
+    if lawyer["password_hash"] != pwd_hash:
+        raise HTTPException(status_code=401, detail="Неверный email или пароль")
+    
+    return {"lawyer_id": lawyer["id"], "name": lawyer["name"]}
+
+@app.get("/api/admin/leads")
+async def get_admin_leads(lawyer_id: int, status: str = "all"):
+    leads_data = leads.get_leads_by_lawyer(lawyer_id, status)
+    return {"leads": leads_data}
+
+@app.post("/api/admin/leads/{lead_id}/status")
+async def set_lead_status(lead_id: int, request: Request):
+    data = await request.json()
+    new_status = data.get("status")
+    if not new_status:
+        raise HTTPException(status_code=400, detail="No status provided")
+    leads.update_lead_status(lead_id, new_status)
+    return {"ok": True}
+
+@app.post("/api/admin/leads/{lead_id}/upload")
+async def upload_document(lead_id: int, request: Request):
+    """Загружает файл в папку лида."""
+    try:
+        form = await request.form()
+        file = form.get("file")
+        doc_type = form.get("doc_type", "unknown")
+        block_type = form.get("block_type", None)
+        
+        if not file:
+            raise HTTPException(status_code=400, detail="No file provided")
+            
+        # Получаем лид, чтобы узнать lawyer_id
+        lead_info = leads.get_lead_by_id(lead_id)
+        if not lead_info:
+            raise HTTPException(status_code=404, detail="Lead not found")
+            
+        lawyer_id = lead_info["lawyer_id"]
+        
+        # Создаем путь: storage/lawyer_X/leads/lead_Y/
+        base_dir = os.path.join("storage", f"lawyer_{lawyer_id}", "leads", f"lead_{lead_id}")
+        os.makedirs(base_dir, exist_ok=True)
+        
+        # Безопасное имя файла
+        filename = f"{int(time.time())}_{file.filename}"
+        file_path = os.path.join(base_dir, filename)
+        
+        # Сохраняем файл
+        content = await file.read()
+        with open(file_path, "wb") as f:
+            f.write(content)
+            
+        # Сохраняем в БД
+        leads.save_document(lead_id, doc_type, file_path, block_type)
+        
+        return {"ok": True, "file_path": file_path}
+    except Exception as e:
+        print(f"Ошибка загрузки файла: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+def _read_office_file(path):
+    """Читает текст из Word (.docx) и Excel (.xlsx) бесплатно, без OCR."""
+    ext = path.lower().rsplit(".", 1)[-1]
+    if ext == "docx":
+        import docx  # python-docx
+        d = docx.Document(path)
+        parts = [p.text for p in d.paragraphs if p.text.strip()]
+        for table in d.tables:
+            for row in table.rows:
+                cells = [c.text.strip() for c in row.cells]
+                parts.append(" | ".join(cells))
+        return "\n".join(parts)
+    if ext == "xlsx":
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+        parts = []
+        for ws in wb.worksheets:
+            parts.append(f"=== Лист: {ws.title} ===")
+            for row in ws.iter_rows(values_only=True):
+                vals = [("" if v is None else str(v)) for v in row]
+                if any(vals):
+                    parts.append(" | ".join(vals))
+        return "\n".join(parts)
+    return None
+
+
+_ACTIVE_SECTION = "ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ"
+_NEXT_SECTIONS = ("ЗАКРЫТЫЕ КРЕДИТНЫЕ", "ИНДИВИДУАЛЬНЫЙ ПЕРСОНИФИЦИРОВАННЫЙ",
+                  "СВЕДЕНИЯ О КРЕДИТАХ", "ЗАПРОСЫ", "ОТЧЕТ ПО СУБЪЕКТУ")
+
+
+def _extract_is_empty(data):
+    """True, если во всех списках результата нет ни одной записи."""
+    if not isinstance(data, dict):
+        return True
+    return not any(isinstance(v, list) and v for v in data.values())
+
+
+def _active_credit_pages(pages, block_type):
+    """Префильтр для кредитных отчётов: если блок «creditors» и документ —
+    кредитный отчёт, оставляем только раздел действующих договоров.
+    Если раздел не найден — обрабатываем весь документ (фоллбэк)."""
+    if block_type != "creditors" or len(pages) < 3:
+        return pages
+    full = " ".join((t or "") for _, t in pages).upper().replace("Ё", "Е")
+    if "КРЕДИТНЫЙ ОТЧЕТ" not in full and "КРЕДИТНОЙ ИСТОРИИ" not in full:
+        return pages
+    # Название раздела в отчёте ОКБ повторяется на каждой странице как
+    # «шапка» («Действующие кредитные договоры  14 из 119»). Поэтому ищем
+    # НАЧАЛО раздела: первую страницу с названием раздела, на которой нет
+    # названий других разделов (то есть не оглавление).
+    toc_flags = [any(s in (t or "").upper().replace("Ё", "Е") for s in _NEXT_SECTIONS)
+                 for _, t in pages]
+    start = end = None
+    for i, (_, t) in enumerate(pages):
+        up = (t or "").upper().replace("Ё", "Е")
+        if _ACTIVE_SECTION in up and not toc_flags[i]:
+            start = i
+            break
+    if start is not None:
+        # На первой странице раздела лежит сводная таблица со ВСЕМИ
+        # кредиторами: наименование, вид договора, общая и просроченная
+        # задолженность. Этого достаточно для блока «Кредиторы». Подробные
+        # платёжные истории сделок (80+ страниц) в ИИ не отправляем —
+        # они не влезут в контекст модели и не нужны для этой таблицы.
+        end = start + 1
+    if start is None:
+        print("--- [WEB] Кредитный отчет распознан, но раздел действующих договоров не найден. Обрабатываю весь документ.")
+        return pages
+    section = pages[start:(end if end is not None else len(pages))]
+    print(f"--- [WEB] Кредитный отчет: взят раздел «ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ», страниц: {len(section)} из {len(pages)}")
+    return section
+
+
+_INN_RE = re.compile(r"ИНН\D{0,3}(\d{12}|\d{10})")
+_OGRN_RE = re.compile(r"ОГРН\D{0,3}(\d{15}|\d{13})")
+
+
+def _norm_name(s):
+    """Нормализация наименования для сопоставления: регистр, кавычки, пунктуация."""
+    s = str(s or "").upper().replace("Ё", "Е")
+    s = re.sub(r"[\"'«»]", "", s)
+    s = re.sub(r"[^А-ЯA-Z0-9]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _extract_inn_map(all_pages):
+    """Сканирует страницы документа и собирает «наименование источника → ИНН/ОГРН».
+    В отчёте ОКБ каждый источник открывается заголовком
+    «1. АО ПКО "ЦДУ" - Договор займа (кредита) - ...», а ИНН идёт ниже
+    в блоке «Сведения об источнике» (строка вида «ИНН 7730592401»)."""
+    result = {}
+    current = None
+    for _, text in all_pages:
+        for line in (text or "").split("\n"):
+            m = re.match(r"^\s*\d+\.\s+(.+?)\s+-\s+", line)
+            if m:
+                current = _norm_name(m.group(1))
+                continue
+            mi = _INN_RE.search(line)
+            mo = _OGRN_RE.search(line)
+            if (mi or mo) and current:
+                entry = result.setdefault(current, {"inn": "", "ogrn": ""})
+                if mi and not entry["inn"]:
+                    entry["inn"] = mi.group(1)
+                if mo and not entry["ogrn"]:
+                    entry["ogrn"] = mo.group(1)
+    return result
+
+
+_MONTHS = {"января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
+           "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12}
+_DATE_WORDS_RE = re.compile(r"Дата совершения сделки\D{0,5}(\d{1,2})\s+([а-яё]+)\s+(\d{4})", re.I)
+_DATE_NUM_RE = re.compile(r"Дата совершения сделки\D{0,5}(\d{1,2}\.\d{1,2}\.\d{4})")
+_DEAL_NUM_RE = re.compile(r"Номер сделки\D{0,5}(\d{4,20})")
+_DEAL_TYPE_RE = re.compile(r"Тип сделки\s+(.+?)(?:\s+Вид займа|\s+Цель займа|\||\n|$)")
+
+
+def _val_after(line, keyword, nxt):
+    """Значение после ключевого слова: в той же строке или на следующей.
+    Чистит markdown-звёздочки и обрезает по вертикальной черте таблицы."""
+    j = (line or "").find(keyword)
+    if j < 0:
+        return ""
+    rest = re.sub(r"[*_]", "", line[j + len(keyword):]).strip()
+    rest = rest.lstrip(":—–- ").strip()
+    if not rest:
+        rest = re.sub(r"[*_]", "", nxt or "").strip()
+    return rest.split("|")[0].strip()
+
+
+def _val_after(line, keyword, nxt):
+    """Значение после ключевого слова: в той же строке или на следующей.
+    Чистит markdown-звёздочки и обрезает по вертикальной черте таблицы."""
+    j = (line or "").find(keyword)
+    if j < 0:
+        return ""
+    rest = re.sub(r"[*_]", "", line[j + len(keyword):]).strip()
+    rest = rest.lstrip(":—–- ").strip()
+    if not rest:
+        rest = re.sub(r"[*_]", "", nxt or "").strip()
+    return rest.split("|")[0].strip()
+
+
+def _extract_basis_map(all_pages):
+    """Собирает по разделам кредиторов реквизиты сделки: тип, номер, дату.
+    Раздел открывается заголовком «1. АО ПКО "ЦДУ" - Договор займа (кредита) - ...»
+    (дефис, тире или среднее тире — OCR даёт разные). Значения ищем и в той же
+    строке, и на следующей — ячейки таблиц в тексте PDF выгружаются по-разному.
+    Возвращает {нормализованное имя: [сделка, ...]} в порядке появления разделов."""
+    result = {}
+    current = None
+    deal = None
+
+    def _flush():
+        if current and deal and (deal.get("type") or deal.get("num") or deal.get("date")):
+            result.setdefault(current, []).append(dict(deal))
+
+    for _, text in all_pages:
+        lines = (text or "").split("\n")
+        for i, line in enumerate(lines):
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            m = re.match(r"^\s*\d+[.)]\s+(.+?)\s+[-—–]\s+", line)
+            if m:
+                _flush()
+                current = _norm_name(m.group(1))
+                deal = {"type": "", "num": "", "date": ""}
+                continue
+            if not current:
+                continue
+            if "Тип сделки" in line and not deal.get("type"):
+                t = re.split(r"\s+Вид займа", _val_after(line, "Тип сделки", nxt))[0]
+                t = t.strip().rstrip(",;")
+                if t:
+                    deal["type"] = t
+            if "Номер сделки" in line and not deal.get("num"):
+                mn = re.search(r"\d{4,20}", _val_after(line, "Номер сделки", nxt))
+                if mn:
+                    deal["num"] = mn.group(0)
+            if "Дата совершения сделки" in line and not deal.get("date"):
+                v = _val_after(line, "Дата совершения сделки", nxt)
+                md = re.search(r"\d{1,2}\.\d{1,2}\.\d{4}", v)
+                if md:
+                    deal["date"] = md.group(0)
+                else:
+                    md = _DATE_WORDS_RE.search("Дата совершения сделки " + v)
+                    if md:
+                        mon = _MONTHS.get(md.group(2).lower(), 0)
+                        if mon:
+                            deal["date"] = f"{int(md.group(1)):02d}.{mon:02d}.{md.group(3)}"
+    _flush()
+    return result
+
+
+_PERSONAL_STOP_KEYWORDS = ("Дата и место рождения", "Документ, удостоверяющий личность",
+                           "удостоверяющий личность", "Адрес регистрации",
+                           "Адрес фактического проживания", "Телефон и электронная почта",
+                           "Специальный налоговый режим", "Признак иностранного гражданина",
+                           "Номер адреса в ГАР", "Дата формирования информации",
+                           "Сведения о дееспособности", "Вид дееспособности")
+
+
+def _clean_personal(s):
+    s = re.sub(r"[*_#|]+", " ", str(s or ""))
+    s = re.sub(r"\s+", " ", s).strip()
+    return s.strip(" :,;-—–")
+
+
+def _personal_val_after(text, keyword):
+    """Значение после ключевого слова до ближайшего другого ключевого слова
+    раздела. Учитывает, что OCR может вынести значение на следующую строку."""
+    i = text.find(keyword)
+    if i < 0:
+        return ""
+    rest = _clean_personal(text[i + len(keyword):])
+    for kw in _PERSONAL_STOP_KEYWORDS:
+        j = rest.find(kw)
+        if j > 0:
+            rest = rest[:j]
+    return _clean_personal(rest)
+
+
+def _personal_from_text(pages):
+    """Персональные данные из раздела «ПЕРСОНАЛЬНЫЕ ДАННЫЕ» кредитного отчёта.
+    В отчёте заголовок раздела и данные источников встречаются несколько раз,
+    а между ними — обложка и сводки. Поэтому собираем фрагменты по всем
+    анкерам (заголовок раздела, строка «Информация о персональных данных…»),
+    каждый отрезаем до начала следующего известного раздела, разбираем поля
+    и объединяем: за основу — самый заполненный фрагмент."""
+    full = "\n".join((t or "") for _, t in pages)
+    header_re = (r"П\s*Е\s*Р\s*С\s*О\s*Н\s*А\s*Л\s*Ь\s*Н\s*Ы\s*[ЕЄ]"
+                 r"[\s\-]*Д\s*А\s*Н\s*Н\s*Ы\s*[ЕЄ]")
+    starts = [m.start() for m in re.finditer(header_re, full, re.I)]
+    starts += [m.start() for m in re.finditer(
+        r"Информация\s+о\s+персональных\s+данных", full, re.I)]
+    if not starts:
+        m2 = re.search(r"\bФИО\b", full)
+        if not m2:
+            print("--- [WEB] В тексте КИ не найдено ни одного анкера персональных данных.")
+            return {}
+        starts = [max(0, m2.start() - 300)]
+    end_re = re.compile(
+        r"ДЕЙСТВУЮЩИЕ\s+КРЕДИТНЫЕ|ЗАКРЫТЫЕ\s+КРЕДИТНЫЕ|"
+        r"ИНДИВИДУАЛЬНЫЙ\s+ПЕРСОНИФИЦИР|ЗАПРОСЫ\s+ЗА\s+\d+", re.I)
+    candidates = []
+    for a in sorted(set(starts)):
+        em = end_re.search(full, a)
+        section = full[a:em.start()] if em else full[a:]
+        if len(section) < 100:
+            continue
+        d = _personal_fields(section)
+        if d:
+            candidates.append(d)
+    if not candidates:
+        print("--- [WEB] Анкеры найдены, но ни одного поля не извлечено — нужен вывод диагностики.")
+        return {}
+    candidates.sort(key=len, reverse=True)
+    result = dict(candidates[0])
+    for d in candidates[1:]:
+        for k, v in d.items():
+            if not result.get(k):
+                result[k] = v
+    print(f"--- [WEB] Персональные данные: полей {len(result)}, фрагментов {len(candidates)}.")
+    return result
+
+
+def _personal_fields(section):
+    """Разбор полей из одного фрагмента персональных данных."""
+    out = {}
+    fio = _personal_val_after(section, "ФИО")
+    if fio:
+        out["fio"] = fio[:150]
+    bm = _personal_val_after(section, "Дата и место рождения")
+    if bm:
+        dm = re.search(r"(\d{1,2}\.\d{1,2}\.\d{4})", bm) or re.search(r"(\d{1,2})\s+([а-яё]+)\s+(\d{4})", bm, re.I)
+        if dm:
+            if dm.lastindex == 1:
+                out["birth_date"] = dm.group(1)
+            else:
+                mon = _MONTHS.get(dm.group(2).lower(), 0)
+                out["birth_date"] = f"{int(dm.group(1)):02d}.{mon:02d}.{dm.group(3)}" if mon else dm.group(0)
+            place = bm[dm.end():].strip(" ,;:")
+            place = place.split("Документ")[0]
+            for cut in ("ЗАВЕДЕН", "ТЕХ. ПОЛЬЗОВАТЕЛЕМ", "Номер адреса"):
+                place = place.split(cut)[0]
+            place = place.strip(" ,;|.-")
+            if place:
+                out["birth_place"] = place[:200]
+    pm = _personal_val_after(section, "Документ, удостоверяющий личность")
+    if not pm:
+        pm = _personal_val_after(section, "удостоверяющий личность")
+    if pm:
+        out["passport_full"] = pm[:300]
+        sn = re.search(r"(\d{4})\s+(\d{6})", pm)
+        if sn:
+            out["passport_num"] = f"{sn.group(1)} {sn.group(2)}"
+        dv = re.search(r"(\d{2}\.\d{2}\.\d{4})", pm)
+        if dv:
+            out["passport_date"] = dv.group(1)
+        wm = re.search(r"выдан\s*(.+)", pm, re.I)
+        if wm:
+            issuer = wm.group(1).split("к/п")[0]
+            issuer = re.sub(r"^\d{2}\.\d{2}\.\d{4}\s*[,\s]*", "", issuer)
+            issuer = re.sub(r"^ТП\s*№?\s*\d*\s*[,\s]*", "", issuer, flags=re.I)
+            issuer = issuer.strip(" ,;-—–")
+            if issuer:
+                out["passport_issuer"] = issuer[:250]
+        kp = re.search(r"к/п\s*([\d-]+)", pm)
+        if kp:
+            out["passport_code"] = kp.group(1)
+    am = _personal_val_after(section, "Адрес регистрации")
+    if not am:
+        am = _personal_val_after(section, "Адрес фактического проживания")
+    if am:
+        # Снимаем значки сносок (¹²³), префикс «Адрес:» и хвост «Номер адреса в ГАР»
+        a = re.sub(r"^\s*[\d¹²³\s]*Адрес[:\s]*", "", am, flags=re.I)
+        a = a.split("Номер адреса")[0]
+        a = a.strip(" ,;-—–¹²³")
+        if a:
+            out["address"] = a[:300]
+    for tm in re.finditer(r"Телефон", section):
+        val = section[tm.start():tm.start() + 200]
+        ph = re.search(r"\+?7[\s\(]?\d{3}[\)]?\s?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}", val)
+        if not ph:
+            ph = re.search(r"(?<!\d)(\d{10})(?!\d)", val)
+        if ph:
+            out["phone"] = _clean_personal(ph.group(0))
+            break
+    em2 = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", section)
+    if em2:
+        out["email"] = em2.group(0)
+    im = re.search(r"(?<!\d)\d{12}(?!\d)", section)
+    if im:
+        out["inn"] = im.group(0)
+    cit = _personal_val_after(section, "Признак иностранного гражданина")
+    if cit:
+        # Обрезаем по началу следующего источника («2. РУСИНТЕРФИНАНС…»)
+        # и по «ИНН…» — значение склеивается с заголовком соседнего блока.
+        cit = re.split(r"\s*\d+\.\s+[А-ЯЁA-Z]", cit)[0]
+        cit = cit.split("ИНН")[0]
+        mg = re.search(r"Только\s+гражданство[^,;|]*", cit, re.I)
+        if mg:
+            cit = mg.group(0)
+        cit = cit.strip(" ,;-—–")
+        if cit:
+            out["citizenship"] = cit[:100]
+    return out
+
+
+@app.post("/api/admin/leads/{lead_id}/extract")
+async def extract_data(lead_id: int, request: Request):
+    """Читает документ (doc_reader), нарезает на чанки (doc_chunker),
+    прогоняет каждый через нейросеть и возвращает объединённые данные."""
+    data = await request.json()
+    raw_text = data.get("text", "").strip()
+    block_type = data.get("block_type")
+    doc_id = data.get("doc_id")
+    force = bool(data.get("force", False))
+
+    if not block_type:
+        raise HTTPException(status_code=400, detail="Не указан block_type")
+    if block_type not in llm.BLOCK_PROMPTS:
+        raise HTTPException(status_code=400, detail=f"Неизвестный блок: {block_type}")
+
+    if raw_text:
+        # Ручной ввод текста — одна «виртуальная страница»
+        pages = [(1, raw_text)]
+    else:
+        if not doc_id:
+            raise HTTPException(status_code=400, detail="Не передан ни текст, ни doc_id")
+        doc = leads.get_document_by_id(doc_id)
+        if not doc:
+            raise HTTPException(status_code=404, detail="Документ не найден")
+        file_path = os.path.abspath(doc["file_path"])
+        if not os.path.exists(file_path):
+            raise HTTPException(status_code=404, detail="Файл не найден на диске")
+
+        pages = None
+        cache_path = file_path + ".text.json"
+        if os.path.exists(cache_path):
+            try:
+                with open(cache_path, "r", encoding="utf-8") as f:
+                    cached = json.load(f)
+                pages = [(p["n"], p["t"]) for p in cached.get("pages", [])]
+                if pages:
+                    print(f"--- [WEB] Текст документа взят из кэша ({len(pages)} стр.) — OCR не запускался, 0 ₽.")
+            except Exception:
+                pages = None
+
+        if pages is None and file_path.lower().endswith((".docx", ".xlsx")):
+            # Word и Excel: текст вынимается библиотеками, OCR не нужен — 0 ₽
+            try:
+                office_text = _read_office_file(file_path)
+                if office_text and office_text.strip():
+                    pages = [(1, office_text)]
+                    try:
+                        with open(cache_path, "w", encoding="utf-8") as f:
+                            json.dump({"pages": [{"n": 1, "t": office_text}], "method": "office"},
+                                      f, ensure_ascii=False)
+                    except Exception as e:
+                        print(f"!!! [WEB] Не удалось сохранить кэш текста: {e}")
+                    print(f"--- [WEB] Файл Word/Excel прочитан бесплатно: {len(office_text)} символов.")
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=f"Не удалось прочитать файл Word/Excel: {e}")
+
+        if pages is None:
+            try:
+                with open(file_path, "rb") as f:
+                    file_bytes = f.read()
+            except OSError as e:
+                raise HTTPException(status_code=500, detail=f"Не удалось прочитать файл: {e}")
+            try:
+                parsed = doc_reader.read_document(file_bytes)
+            except DocReaderError as e:
+                raise HTTPException(status_code=500, detail=str(e))
+            except Exception as e:
+                print(f"!!! [WEB] Неожиданная ошибка чтения файла: {e}")
+                raise HTTPException(status_code=500, detail=f"Не удалось распознать файл: {e}")
+            if parsed.warnings:
+                print(f"--- [WEB] Предупреждения распознавания: {parsed.warnings}")
+            print(f"--- [WEB] Файл прочитан. Метод: {parsed.method}, страниц с текстом: {len(parsed.pages)}")
+            if not parsed.pages:
+                raise HTTPException(status_code=400, detail="В документе не найдено текста. Возможно, документ пуст или повреждён.")
+            pages = parsed.pages
+            try:
+                with open(cache_path, "w", encoding="utf-8") as f:
+                    json.dump({"pages": [{"n": n, "t": t} for n, t in pages],
+                               "method": parsed.method}, f, ensure_ascii=False)
+            except Exception as e:
+                print(f"!!! [WEB] Не удалось сохранить кэш текста: {e}")
+
+    all_pages_for_inn = pages
+    pages = gateway.prefilter(pages, block_type)
+    print(f"--- [GATEWAY] Движок: {gateway.engine_name(all_pages_for_inn)}")
+
+    # Ограничение объёма текста, уходящего в нейросеть (защита бюджета).
+    # 80 000 символов ≈ 15–20 страниц. Хотите строже — уменьшите одно число.
+    MAX_LLM_CHARS = 50_000
+    truncated = False
+    total_chars = sum(len(t) for _, t in pages)
+    if total_chars > MAX_LLM_CHARS:
+        budget = MAX_LLM_CHARS
+        kept = []
+        for n, t in pages:
+            if budget <= 0:
+                break
+            kept.append((n, t[:budget]))
+            budget -= len(t)
+        pages = kept
+        truncated = True
+        print(f"--- [WEB] Текст {total_chars} симв. превышает лимит {MAX_LLM_CHARS}. "
+              f"В нейросеть уйдёт {sum(len(t) for _, t in pages)} симв., лишние страницы пропущены.")
+
+    # Кэш результата ИИ: ключ = промпт + текст документа. Поменяете промпт —
+    # ключ изменится и кэш честно пересчитается.
+    lcache = None
+    if doc_id:
+        section_text = "\n\n".join(t for _, t in pages)
+        key = hashlib.md5(("v4\x00" + llm.BLOCK_PROMPTS[block_type] + "\n\x00\n" + section_text).encode("utf-8")).hexdigest()
+        lcache = os.path.join(os.path.dirname(file_path), f".llm_{block_type}_{doc_id}_v4.json")
+        # Кэш чтения отключён: «ИИ» теперь всегда пересчитывает блок заново
+        # (бывшее поведение «Заново»). Запись результата в кэш оставлена —
+        # она ничему не мешает, но читается нигде.
+
+    try:
+        extracted_data, truncated = gateway.extract_block(pages, block_type)
+    except llm.LlmError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    if block_type == "creditors" and not _extract_is_empty(extracted_data):
+        extracted_data = gateway.enrich_creditors(extracted_data, all_pages_for_inn)
+
+
+    if _extract_is_empty(extracted_data):
+        print(f"--- [WEB] ВНИМАНИЕ: ИИ вернул пустой результат для блока '{block_type}'. "
+              f"В кэш НЕ сохранён. Смотрите строку LLM CHUNK ({block_type}) выше.")
+    elif lcache:
+        try:
+            import glob as _glob
+            for old in _glob.glob(os.path.join(os.path.dirname(file_path), f".llm_{block_type}_{doc_id}_*.json")):
+                if os.path.abspath(old) != os.path.abspath(lcache):
+                    os.remove(old)
+            with open(lcache, "w", encoding="utf-8") as f:
+                json.dump(extracted_data, f, ensure_ascii=False)
+        except Exception:
+            pass
+
+    # Пустые списки — не ошибка (в документе могло не оказаться данных для блока)
+    if truncated:
+        return {"data": extracted_data,
+                "warning": "Документ очень большой — обработана только его часть. "
+                           "Проверьте итоговые данные: не потерялись ли записи."}
+    return {"data": extracted_data}
+
+@app.post("/api/admin/leads/{lead_id}/personal_from_ki")
+async def personal_from_ki(lead_id: int):
+    """Личные данные из кредитной истории: раздел «ПЕРСОНАЛЬНЫЕ ДАННЫЕ».
+    Бесплатно, регэкспами по кэшированному тексту — нейросеть не нужна."""
+    docs = leads.get_documents_by_lead(lead_id) or []
+    ki_docs = [d for d in docs if (d.get("block_type") or "creditors") == "creditors"]
+    if not ki_docs:
+        raise HTTPException(
+            status_code=400,
+            detail="Сначала загрузите кредитную историю в разделе «Кредиторы и обязательные платежи» — там кнопка «Загрузить файл».")
+    doc = ki_docs[-1]  # последняя загруженная КИ
+    file_path = os.path.abspath(doc["file_path"])
+    cache_path = file_path + ".text.json"
+    pages = None
+    if os.path.exists(cache_path):
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            pages = [(p["n"], p["t"]) for p in cached.get("pages", [])]
+        except Exception:
+            pages = None
+    if not pages:
+        if not os.path.exists(file_path):
+            raise HTTPException(status_code=404, detail="Файл кредитной истории не найден на диске")
+        try:
+            with open(file_path, "rb") as f:
+                file_bytes = f.read()
+            parsed = doc_reader.read_document(file_bytes)
+            pages = parsed.pages
+            try:
+                with open(cache_path, "w", encoding="utf-8") as f:
+                    json.dump({"pages": [{"n": n, "t": t} for n, t in pages],
+                               "method": parsed.method}, f, ensure_ascii=False)
+            except Exception:
+                pass
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Не удалось прочитать кредитную историю: {e}")
+    personal = gateway.personal_from_pages(pages)
+    if not personal:
+        raise HTTPException(status_code=400,
+                            detail="В кредитной истории не найден раздел «Персональные данные». Проверьте, тот ли файл загружен.")
+    print(f"--- [WEB] Персональные данные извлечены по лиду {lead_id}: полей {len(personal)}.")
+    return {"data": personal}
+
+
+@app.post("/api/admin/leads/{lead_id}/save_data")
+async def save_lead_custom_data(lead_id: int, request: Request):
+    """Сохраняет проверенные юристом данные в БД."""
+    data = await request.json()
+    custom_data = data.get("data")
+    
+    lead = leads.get_lead_by_id(lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Лид не найден")
+        
+    # Обновляем lead_data_json: данные каждого блока хранятся под своим ключом
+    # внутри "extracted" — иначе сохранение блока 2 стирало сохранённый блок 1.
+    # block_type берём из запроса; если фронт его не передал — определяем
+    # по составу полей (loans/taxes -> кредиторы, и т.д.).
+    lead_data = lead.get("lead_data", {})
+    if not isinstance(lead_data.get("extracted"), dict):
+        lead_data["extracted"] = {}
+    block = data.get("block_type")
+    if not block:
+        keys = set(custom_data.keys()) if isinstance(custom_data, dict) else set()
+        if keys & {"loans", "taxes"}:
+            block = "creditors"
+        elif keys & {"real_estate", "movable_property", "accounts"}:
+            block = "property"
+        elif "income" in keys:
+            block = "income"
+        elif "deals" in keys:
+            block = "deals"
+    if block:
+        lead_data["extracted"][block] = custom_data
+    else:
+        lead_data["extracted"] = custom_data
+
+    leads.update_lead_data(lead_id, json.dumps(lead_data, ensure_ascii=False))
+    return {"ok": True}
+
+@app.get("/api/admin/leads/{lead_id}/documents")
+async def get_lead_documents(lead_id: int, block_type: str = None):
+    """Возвращает список всех документов, прикрепленных к лиду."""
+    docs = leads.get_documents_by_lead(lead_id, block_type)
+    return {"documents": docs}
+
+@app.get("/api/admin/documents/{doc_id}/download")
+async def download_document(doc_id: int):
+    """Скачивает файл документа по его ID."""
+    doc = leads.get_document_by_id(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Документ не найден в базе")
+    
+    # Делаем путь абсолютным для FileResponse
+    abs_path = os.path.abspath(doc["file_path"])
+    if os.path.exists(abs_path):
+        return FileResponse(abs_path, filename=os.path.basename(abs_path))
+    
+    raise HTTPException(status_code=404, detail="Файл не найден на диске")
+
+@app.delete("/api/admin/documents/{doc_id}")
+async def delete_document(doc_id: int):
+    """Удаляет документ с сервера и из базы."""
+    doc = leads.get_document_by_id(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+        
+    # Удаляем файл с диска вместе с его кэш-файлами
+    abs_path = os.path.abspath(doc["file_path"])
+    folder = os.path.dirname(abs_path)
+    if os.path.exists(abs_path):
+        os.remove(abs_path)
+    if os.path.exists(abs_path + ".text.json"):
+        os.remove(abs_path + ".text.json")
+    try:
+        for name in os.listdir(folder):
+            # Кэши ИИ в этой папке лидов; хеш считается от текста документа,
+            # поэтому старые кэши не могут попасть в новый документ по ошибке
+            if name.startswith(".llm_") and name.endswith(".json"):
+                os.remove(os.path.join(folder, name))
+    except OSError:
+        pass
+        
+    # Удаляем из БД
+    leads.delete_document_by_id(doc_id)
+    return {"ok": True}
+    
+@app.post("/api/stt")
+async def stt_endpoint(request: Request):
+    """Принимает аудиофайл от виджета, конвертирует в oggopus и возвращает распознанный текст."""
+    try:
+        form = await request.form()
+        audio_file = form.get("audio")
+        if not audio_file:
+            raise HTTPException(status_code=400, detail="No audio file")
+        
+        audio_bytes = await audio_file.read()
+        
+        # Создаем временные файлы: один для входящего (input), другой для конвертированного (output)
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".tmp") as tmp_in, \
+             tempfile.NamedTemporaryFile(delete=False, suffix=".ogg") as tmp_out:
+            tmp_in.write(audio_bytes)
+            tmp_in_path = tmp_in.name
+            tmp_out_path = tmp_out.name
+
+        # Конвертируем в формат ogg (opus) с помощью ffmpeg
+        # Это универсальное решение: браузер может отдать webm, mp4, wav — ffmpeg сделает из этого oggopus
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", tmp_in_path, "-c:a", "libopus", "-b:a", "48000", tmp_out_path],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+            
+            with open(tmp_out_path, "rb") as f:
+                converted_audio = f.read()
+        finally:
+            # Удаляем временные файлы, чтобы не забивать диск сервера
+            if os.path.exists(tmp_in_path):
+                os.remove(tmp_in_path)
+            if os.path.exists(tmp_out_path):
+                os.remove(tmp_out_path)
+
+        # Отправляем в SpeechKit уже готовый oggopus
+        text = stt.transcribe(converted_audio, audio_format="oggopus")
+        if text:
+            return {"text": text}
+        else:
+            return {"error": "Не удалось распознать речь"}
+    except Exception as e:
+        print(f"Ошибка API STT: {e}")
+        return {"error": "Ошибка сервера при распознавании"}
+
+# --- РАЗДАЧА СТАТИЧЕСКИХ ФАЙЛОВ (HTML ЛЕНДИНГА) ---
+@app.get("/")
+@app.get("/lidhunter-landing.html")
+def read_index():
+    file_path = os.path.join("static", "lidhunter-landing.html")
+    if os.path.exists(file_path):
+        return FileResponse(file_path)
+    return {"error": "Файл lidhunter-landing.html не найден в папке static"}
+
+@app.get("/admin")
+@app.get("/admin/")
+def read_admin():
+    file_path = os.path.join("static", "admin.html")
+    if os.path.exists(file_path):
+        return FileResponse(file_path)
+    return {"error": "Файл admin.html не найден в папке static"}
+
+@app.get("/robots.txt")
+def read_robots():
+    file_path = os.path.join("static", "robots.txt")
+    if os.path.exists(file_path):
+        return FileResponse(file_path)
+    return "User-agent: *\nDisallow: /"
+
+
+if __name__ == "__main__":
+    leads.init_db()
+    uvicorn.run(app, host="0.0.0.0", port=8000)
