@@ -397,7 +397,7 @@
           <div class="block-actions" style="margin-bottom:0;">
             <button class="btn-extract" disabled style="opacity:0.55; cursor:not-allowed;" title="Следующий этап разработки">🏠 Сформировать опись имущества</button>
           </div>
-          <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; color:#888;">Документ в разработке: будет собираться из блока «Имущество».</div>
+                    <div id="court-info-opis_imushchestva" style="background:#fff9d6; border:1px solid #f0e2a0; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#5c5330; margin-top:8px; line-height:1.5;">Документ в разработке: будет собираться из блока «Имущество». Это обязательное приложение к заявлению о банкротстве (форма утверждена приложением № 2 к приказу Минэкономразвития № 530) — важно правильное заполнение.</div>
         </div>
       </div>
 
@@ -1156,7 +1156,7 @@
   }
 
   const COURT_DOC_INFO = {
-    spisok_kreditorov: "Официальная форма — приложение № 1 к приказу Минэкономразвития № 530 (разделы I–IV). Приложение к заявлению о банкротстве."
+    spisok_kreditorov: "Список кредиторов и должников гражданина — обязательное приложение к заявлению о банкротстве (форма утверждена приложением № 1 к приказу Минэкономразвития № 530). Прикладывается к заявлению обязательно. Важно правильное заполнение: суд проверяет по этой форме реквизиты и суммы долгов."
   };
 
   function renderCourtDocCard(docType, docs) {
@@ -1167,16 +1167,26 @@
     const warns = issues.filter(i => i.level === "warn");
     const infos = issues.filter(i => i.level === "info" && i.doc === docType);
 
-    let html = "<div style=\"color:#666;\">" + (COURT_DOC_INFO[docType] || "") + "</div>";
+    const baseStyle = "font-size:12.5px; line-height:1.5; padding:10px 12px; border-radius:8px; ";
+    const boxStyle = errors.length
+      ? baseStyle + "border:1px solid #e57373; background:#fdecea;"
+      : warns.length
+        ? baseStyle + "border:1px solid #f0e2a0; background:#fff9d6;"
+        : baseStyle + "border:1px solid #81c784; background:#e8f5e9;";
+
+    let boxHtml = "<div style=\"color:#333;\">" + (COURT_DOC_INFO[docType] || "") + "</div>";
     if (errors.length) {
-      html += "<div style=\"color:#8b1a1a; margin-top:4px;\">⛔ " + errors.map(i => i.text).join("; ") + "</div>";
-    }
-    if (warns.length) {
-      html += "<div style=\"color:#7a5c00; margin-top:4px;\">🟡 " + warns.map(i => i.text).join("; ") + "</div>";
+      boxHtml += "<div style=\"color:#8b1a1a; margin-top:4px;\">⛔ Генерация заблокирована — не заполнены обязательные поля:<br>• " + errors.map(i => i.text).join("<br>• ") + "</div>";
+    } else if (warns.length) {
+      boxHtml += "<div style=\"color:#7a5c00; margin-top:4px;\">🟡 Генерация возможна, но рекомендуется дополнить:<br>• " + warns.map(i => i.text).join("<br>• ") + "</div>";
+    } else {
+      boxHtml += "<div style=\"color:#1b5e20; margin-top:4px;\">✅ Данные для генерации заполнены корректно.</div>";
     }
     if (infos.length) {
-      html += "<div style=\"color:#1b5e20; margin-top:4px;\">✔ " + infos.map(i => i.text).join("; ") + "</div>";
+      boxHtml += "<div style=\"color:#1b5e20; margin-top:4px;\">✔ " + infos.map(i => i.text).join("; ") + "</div>";
     }
+
+    let html = "<div style=\"" + boxStyle + "\">" + boxHtml + "</div>";
     if (docs.length) {
       html += "<ul class=\"docs-list\" style=\"margin-top:8px;\">" + docs.map(d => {
         const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
