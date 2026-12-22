@@ -47,23 +47,48 @@ _HUMAN = {
 
 
 def checklist(doc_type, lead_data):
-    """Возвращает {'missing': [...], 'missing_human': [...], 'complete': bool}."""
+    """Чек-лист с уровнями важности: error — блокирует генерацию,
+    warn — важное, но не блокирует, info — справочно (заполненность блоков)."""
     info = mapping.personal(lead_data)
+    issues = []
+
     missing = [f for f in CRITICAL_FIELDS if not info.get(f)]
     if not mapping.has_address(info):
         missing.append("address")
+    for f in missing:
+        issues.append({"level": "error", "doc": None,
+                       "text": "Не заполнено обязательное поле: " + _HUMAN.get(f, f)})
+
     warn = [f for f in WARN_FIELDS if not info.get(f)]
+    for f in warn:
+        issues.append({"level": "warn", "doc": None,
+                       "text": "Очень рекомендуется заполнить: " + _HUMAN.get(f, f)})
+
     loans = mapping.loans_nonip(lead_data)
+    loans_ip = mapping.loans_ip(lead_data)
     taxes = mapping.taxes_nonip(lead_data)
-    creditors_empty = not (loans or taxes
-                           or mapping.loans_ip(lead_data) or mapping.taxes_ip(lead_data))
+    if loans or loans_ip or taxes:
+        parts = []
+        if loans:
+            parts.append(f"кредиторов: {len(loans)}")
+        if loans_ip:
+            parts.append(f"предпринимательских: {len(loans_ip)}")
+        if taxes:
+            parts.append(f"обязательных платежей: {len(taxes)}")
+        issues.append({"level": "info", "doc": "spisok_kreditorov",
+                       "text": "Данные блока 1: " + ", ".join(parts) + "."})
+    else:
+        issues.append({"level": "warn", "doc": "spisok_kreditorov",
+                       "text": "Блок «Кредиторы» пуст — в форме будет пометка "
+                               "«отсутствуют». Если долги есть, заполните блок 1 "
+                               "на вкладке «Документы и Данные» и сохраните."})
+
     return {
         "missing": missing,
         "missing_human": [_HUMAN.get(f, f) for f in missing],
         "warn_human": [_HUMAN.get(f, f) for f in warn],
         "complete": not missing,
-        "creditors": {"loans": len(loans), "taxes": len(taxes),
-                      "empty": creditors_empty},
+        "issues": issues,
     }
 
 
