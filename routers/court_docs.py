@@ -1,0 +1,103 @@
+# -*- coding: utf-8 -*-
+"""
+Эндпоинты «Выгрузка для суда»: генерация документов по шаблонам.
+
+Подключение в web_adapter.py:
+    from routers.court_docs import router as court_docs_router
+    app.include_router(court_docs_router)
+"""
+import os
+
+from fastapi import APIRouter, HTTPException, Request
+
+import court_docs.generator as generator
+import court_docs.mapping as mapping
+import leads
+
+router = APIRouter(prefix="/api/admin/leads/{lead_id}/court_docs")
+
+# Поля, без которых форма не заполнится корректно (в форме они «обязательно»).
+CRITICAL_FIELDS = ["fam", "im", "dob", "snils", "id_doc_type", "id_doc_number"]
+
+# Необязательные, но обычно нужные поля — только предупреждение.
+WARN_FIELDS = ["inn", "pob", "otch"]
+
+_HUMAN = {
+    "fam": "фамилия",
+    "im": "имя",
+    "otch": "отчество",
+    "dob": "дата рождения",
+    "pob": "место рождения",
+    "snils": "СНИЛС",
+    "inn": "ИНН",
+    "id_doc_type": "вид документа, удостоверяющего личность",
+    "id_doc_number": "серия и номер документа",
+    "address": "адрес регистрации",
+    "addr_region": "субъект РФ",
+    "addr_district": "район",
+    "addr_city": "город",
+    "addr_settlement": "населенный пункт",
+    "addr_street": "улица",
+    "addr_house": "номер дома",
+    "addr_building": "номер корпуса",
+    "addr_apartment": "номер квартиры",
+}
+
+
+def checklist(doc_type, lead_data):
+    """Возвращает {'missing': [...], 'missing_human': [...], 'complete': bool}."""
+    info = mapping.personal(lead_data)
+    missing = [f for f in CRITICAL_FIELDS if not info.get(f)]
+    if not mapping.has_address(info):
+        missing.append("address")
+    warn = [f for f in WARN_FIELDS if not info.get(f)]
+    return {
+        "missing": missing,
+        "missing_human": [_HUMAN.get(f, f) for f in missing],
+        "warn_human": [_HUMAN.get(f, f) for f in warn],
+        "complete": not missing,
+    }
+
+
+@router.get("/checklist")
+async def court_docs_checklist(lead_id: int):
+    lead = leads.get_lead_by_id(lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Лид не найден")
+    return checklist("spisok_kreditorov", lead.get("lead_data", {}))
+
+
+@router.post("/generate")
+async def generate_court_doc(lead_id: int, request: Request):
+    """Генерирует документ по типу и складывает его в папку лида.
+
+    Тело запроса: {"doc_type": "spisok_kreditorov"}.
+    При нехватке обязательных полей отвечает 400 с их перечнем.
+    """
+    body = await request.json()
+    doc_type = body.get("doc_type")
+    if doc_type not in generator.DOC_TITLES:
+        raise HTTPException(status_code=400,
+                            detail=f"Неизвестный тип документа: {doc_type}")
+    lead = leads.get_lead_by_id(lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Лид не найден")
+    lead_data = lead.get("lead_data", {})
+
+    chk = checklist(doc_type, lead_data)
+    if not chk["complete"]:
+        raise HTTPException(status_code=400, detail={
+            "message": "Не заполнены обязательные поля анкеты",
+            "missing_human": chk["missing_human"],
+        })
+
+    base_dir = os.path.join("storage", f"lawyer_{lead['lawyer_id']}",
+                            "leads", f"lead_{lead_id}")
+    try:
+        path = generator.generate(doc_type, lead_data, base_dir)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    leads.save_document(lead_id, doc_type, path, block_type="court",
+                        doc_title=generator.DOC_TITLES[doc_type])
+    return {"ok": True, "file": path, "warn_human": chk["warn_human"]}
