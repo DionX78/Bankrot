@@ -389,18 +389,18 @@
           <span>Генерация документов для суда</span> <span>▼</span>
         </div>
         <div class="data-block-body">
-          <div class="block-hint"><b>Зачем блок:</b> готовые документы для суда по официальным формам (приказы Минэкономразвития № 530 и № 497). Общие реквизиты — из блока 0, списки долгов — из блока 1. Повторное формирование перезаписывает прежний файл документа. Готовый файл проверяйте перед отправкой в суд.</div>
+          <div class="block-hint"><b>Зачем блок:</b> готовые документы для суда по официальным формам: список кредиторов и должников — приложение № 1, опись имущества — приложение № 2 к приказу Минэкономразвития № 530 (для внесудебного банкротства — приказ № 497). Реквизиты — из блока 0, долги — из блока 1. Повторное формирование перезаписывает прежний файл. Готовый файл проверяйте перед отправкой в суд.</div>
           <div id="court-checklist" style="font-size:13px; line-height:1.5; margin-bottom:12px; padding:10px; border-radius:8px; background:#fffbe6; border:1px solid #e6d878; color:#666;">Загрузка чек-листа…</div>
 
-          <div style="border:1px solid #e0e6ef; border-radius:8px; padding:12px; margin-top:10px;">
+          <div class="block-actions" style="border:1px solid #e0e6ef; border-radius:8px; padding:12px; margin-bottom:0;">
             <button class="btn-extract" onclick="generateCourtDoc('spisok_kreditorov', this)">📑 Сформировать список кредиторов и должников</button>
-            <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin-top:8px; color:#444;">Загрузка…</div>
           </div>
+          <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin-top:8px;">Загрузка…</div>
 
-          <div style="border:1px solid #e0e6ef; border-radius:8px; padding:12px; margin-top:10px;">
+          <div class="block-actions" style="border:1px solid #e0e6ef; border-radius:8px; padding:12px; margin-bottom:0;">
             <button class="btn-extract" disabled style="opacity:0.55; cursor:not-allowed;" title="Следующий этап разработки">🏠 Сформировать опись имущества</button>
-            <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; margin-top:8px; color:#888;">Документ в разработке: будет собираться из блока «Имущество» по официальной форме (приложение № 2 к приказу МЭР № 530).</div>
           </div>
+          <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; margin-top:8px; color:#888;">Документ в разработке: будет собираться из блока «Имущество».</div>
         </div>
       </div>
 
@@ -1171,40 +1171,31 @@
     }
   }
 
-  const COURT_DOC_INFO = {
-    spisok_kreditorov: "Официальная форма (приложение № 1 к приказу Минэкономразвития № 530): раздел I — кредиторы и обязательные платежи, раздел II — по предпринимательской деятельности, разделы III–IV — должники гражданина. Приложение к заявлению о банкротстве."
-  };
-
   function renderCourtDocCard(docType, docs) {
     const info = document.getElementById("court-info-" + docType);
     if (!info) return;
-    const issues = courtIssues(courtChecklist || {});
-    const errors = issues.filter(i => i.level === "error" && (!i.doc || i.doc === docType));
-    const warns = issues.filter(i => i.level === "warn" && (!i.doc || i.doc === docType));
-    const infos = issues.filter(i => i.level === "info" && i.doc === docType);
+    // Показываем ТОЛЬКО специфику этого документа (info).
+    // Все предупреждения (warn/error) уже выведены в общей плашке чек-листа.
+    const issues = courtIssues(courtChecklist || {}).filter(i => i.doc === docType);
+    const infos = issues.filter(i => i.level === "info");
 
-    let html = "<div style=\"color:#666;\">" + (COURT_DOC_INFO[docType] || "") + "</div>";
-    if (errors.length) {
-      html += "<div style=\"color:#8b1a1a; margin-top:4px;\">⛔ " + errors.map(i => i.text).join("; ") + "</div>";
-    }
-    if (warns.length) {
-      html += "<div style=\"color:#7a5c00; margin-top:4px;\">🟡 " + warns.map(i => i.text).join("; ") + "</div>";
-    }
+    let html = "";
     if (infos.length) {
-      html += "<div style=\"color:#1b5e20; margin-top:4px;\">✔ " + infos.map(i => i.text).join("; ") + "</div>";
+      html += "<div style=\"color:#1b5e20;\">" + infos.map(i => i.text).join("; ") + "</div>";
     }
-
     if (docs.length) {
-      html += "<div style=\"margin-top:8px;\">" + docs.map(d => {
+      html += "<ul class=\"docs-list\" style=\"margin-top:8px;\">" + docs.map(d => {
         const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
-        return "<div style=\"display:flex; gap:6px; align-items:center; margin-top:4px;\">" +
-          "<span style=\"flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;\" title=\"" + fileName + "\">📄 " + fileName + "</span>" +
-          "<a href=\"" + API_URL + "/api/admin/documents/" + d.id + "/download\" target=\"_blank\" style=\"text-decoration:none; padding:5px 10px; border-radius:4px; font-size:12px; font-weight:bold;\">📥 Скачать</a>" +
-          "<button onclick=\"deleteDoc(" + d.id + ")\" style=\"padding:5px 8px; border-radius:4px; font-size:12px;\">✖</button>" +
-          "</div>";
-      }).join("") + "</div>";
-    } else {
-      html += "<div style=\"margin-top:8px; color:#999;\">Файл ещё не формировался.</div>";
+        return `<li>
+          <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📄 ${fileName}</span>
+          <div style="display:flex; gap:5px;">
+            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
+            <button onclick="deleteDoc(${d.id})" style="padding:6px 10px; background:#ffcccc; color:red; border:none; border-radius:4px; cursor:pointer;">✖</button>
+          </div>
+        </li>`;
+      }).join("") + "</ul>";
+    } else if (!infos.length) {
+      html += "<div style=\"color:#999;\">Файл ещё не формировался.</div>";
     }
     info.innerHTML = html;
   }
@@ -1215,7 +1206,7 @@
       const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/documents`);
       const data = await res.json();
       const docs = data.documents || [];
-      Object.keys(COURT_DOC_INFO).forEach(t =>
+      ["spisok_kreditorov"].forEach(t =>
         renderCourtDocCard(t, docs.filter(d => d.doc_type === t)));
     } catch (e) {
       console.log("Ошибка загрузки судебных документов:", e);
