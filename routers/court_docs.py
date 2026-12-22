@@ -1,3 +1,4 @@
+# routers/court_docs.py
 # -*- coding: utf-8 -*-
 """
 Эндпоинты «Выгрузка для суда»: генерация документов по шаблонам.
@@ -17,8 +18,8 @@ import leads
 router = APIRouter(prefix="/api/admin/leads/{lead_id}/court_docs")
 
 # Поля, без которых форма не заполнится корректно (в форме они «обязательно»).
-# СНИЛС — тоже обязательное поле формы, но его нет ни в блоке 0, ни в КИ:
-# генерацию не блокируем, поле остаётся пустым (юрист впишет из СНИЛС клиента).
+# СНИЛС — тоже обязательное поле формы, но в КИ его нет: генерацию не
+# блокируем, поле остаётся пустым (юрист впишет значение со СНИЛС клиента).
 CRITICAL_FIELDS = ["fam", "im", "dob", "id_doc_type", "id_doc_number"]
 
 # Необязательные, но обычно нужные поля — только предупреждение.
@@ -47,8 +48,12 @@ _HUMAN = {
 
 
 def checklist(doc_type, lead_data):
-    """Чек-лист с уровнями важности: error — блокирует генерацию,
-    warn — важное, но не блокирует, info — справочно (заполненность блоков)."""
+    """Чек-лист готовности с уровнями важности.
+
+    issues — список {'level': 'error'|'warn'|'info', 'doc': тип или None,
+    'text': ...}. error блокирует генерацию, warn — важное, но не блокирует,
+    info — справочно (заполненность блоков данных).
+    """
     info = mapping.personal(lead_data)
     issues = []
 
@@ -67,21 +72,23 @@ def checklist(doc_type, lead_data):
     loans = mapping.loans_nonip(lead_data)
     loans_ip = mapping.loans_ip(lead_data)
     taxes = mapping.taxes_nonip(lead_data)
-    if loans or loans_ip or taxes:
-        parts = []
-        if loans:
-            parts.append(f"кредиторов: {len(loans)}")
-        if loans_ip:
-            parts.append(f"предпринимательских: {len(loans_ip)}")
-        if taxes:
-            parts.append(f"обязательных платежей: {len(taxes)}")
-        issues.append({"level": "info", "doc": "spisok_kreditorov",
-                       "text": "Данные блока 1: " + ", ".join(parts) + "."})
-    else:
-        issues.append({"level": "warn", "doc": "spisok_kreditorov",
-                       "text": "Блок «Кредиторы» пуст — в форме будет пометка "
-                               "«отсутствуют». Если долги есть, заполните блок 1 "
-                               "на вкладке «Документы и Данные» и сохраните."})
+    n_cred = len(loans) + len(loans_ip) + len(taxes)
+    if doc_type == "spisok_kreditorov":
+        if n_cred == 0:
+            issues.append({"level": "warn", "doc": "spisok_kreditorov",
+                           "text": "Блок «Кредиторы» пуст — в форме будет пометка "
+                                   "«отсутствуют». Если долги есть, заполните блок 1 "
+                                   "на вкладке «Документы и Данные» и сохраните."})
+        else:
+            parts = []
+            if loans:
+                parts.append(f"кредиторов: {len(loans)}")
+            if loans_ip:
+                parts.append(f"предпринимательских: {len(loans_ip)}")
+            if taxes:
+                parts.append(f"обязательных платежей: {len(taxes)}")
+            issues.append({"level": "info", "doc": "spisok_kreditorov",
+                           "text": "Данные блока 1: " + ", ".join(parts) + "."})
 
     return {
         "missing": missing,
@@ -117,6 +124,18 @@ async def generate_court_doc(lead_id: int, request: Request):
         raise HTTPException(status_code=404, detail="Лид не найден")
     lead_data = lead.get("lead_data", {})
 
+    # Прежние версии этого же документа не множим: удаляем файл и запись в БД.
+    replaced = False
+    for d in (leads.get_documents_by_lead(lead_id) or []):
+        if d.get("doc_type") == doc_type and d.get("block_type") == "court":
+            try:
+                if d.get("file_path") and os.path.exists(d["file_path"]):
+                    os.remove(d["file_path"])
+            except OSError:
+                pass
+            leads.delete_document_by_id(d["id"])
+            replaced = True
+
     chk = checklist(doc_type, lead_data)
     if not chk["complete"]:
         raise HTTPException(status_code=400, detail={
@@ -133,4 +152,5 @@ async def generate_court_doc(lead_id: int, request: Request):
 
     leads.save_document(lead_id, doc_type, path, block_type="court",
                         doc_title=generator.DOC_TITLES[doc_type])
-    return {"ok": True, "file": path, "warn_human": chk["warn_human"]}
+    return {"ok": True, "file": path, "warn_human": chk["warn_human"],
+            "replaced": replaced}

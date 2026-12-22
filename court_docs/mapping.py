@@ -5,8 +5,17 @@
 Все функции «толерантны» к схеме: пробуют несколько вариантов ключей
 (кириллица и латиница — так пишут разные конвейеры извлечения).
 Если структура extracted когда-нибудь поменяется — правится только этот файл.
+
+Фактическая схема блоков в админке (saveBlock → extracted.<block>):
+- personal: fio, birth_date, birth_place, passport_num, passport_issuer,
+  passport_date, passport_code, passport_full, address, phone, email,
+  inn, citizenship, name_changed, prev_names
+- creditors: loans[{content, name, inn, address, basis, total_amount,
+  debt_amount, penalties, overdue_since}], taxes[{name, debt_amount,
+  penalties, section, period}]
 """
 import re
+
 
 # --- вспомогательные ---------------------------------------------------------
 
@@ -70,9 +79,9 @@ PERSONAL_KEYS = {
     "otch":           ["отчество", "otch", "middle_name", "patronymic", "second_name"],
     "fio_full":       ["fio", "фио", "full_name", "name_full"],
     "passport_full":  ["passport_full", "паспорт полностью"],
-    "former_names":   ["прежние", "former_names", "previous_names", "прежние фамилии"],
-    "dob":            ["дата рождения", "дата_рождения", "dob", "birth_date", "birthday"],
-    "pob":            ["место рождения", "место_рождения", "pob", "birth_place", "place_of_birth"],
+    "former_names":   ["прежние", "former_names", "previous_names", "прежние фамилии", "prev_names"],
+    "dob":            ["дата рождения", "дата_рождения", "birth_date", "dob", "birth_date", "birthday"],
+    "pob":            ["место рождения", "место_рождения", "birth_place", "pob", "place_of_birth"],
     "snils":          ["снилс", "snils", "snils_number"],
     "inn":            ["инн", "inn", "inn_fl", "tax_id"],
     "id_doc_type":    ["вид документа", "вид_документа", "doc_type", "id_type", "document_type", "документ удостоверяющий личность"],
@@ -155,13 +164,10 @@ def parse_address(full):
         if not comps["addr_apartment"] and re.match(r"^(кв\.|квартира)\s*", tl):
             comps["addr_apartment"] = re.sub(r"^(кв\.|квартира)\s*", "", t, flags=re.I).strip()
             continue
-        if not comps["addr_street"] and re.search(r"(ул\.|улица|просп\.|проспект|пр-т|пр\.|пер\.|переулок|проезд|бул\.|бульвар|шоссе|наб\.|набережная|дорога)", tl):
-            comps["addr_street"] = t
-            continue
         if not comps["addr_district"] and re.search(r"(район|р-н)", tl):
             comps["addr_district"] = t
             continue
-        if not comps["addr_region"] and re.search(r"(область|обл\.|обл\b|край|республика|автономн|ао\b|москва|санкт-петербург|севастополь|югра|ханты|ямало)", tl):
+        if not comps["addr_region"] and re.search(r"(область|обл\.|обл\b|край|республика|автономн|ао\b|москва|санкт-петербург|севастополь|югра|ханты|ямало|кузбасс)", tl):
             comps["addr_region"] = t
             continue
         if re.match(r"^(г\.|город)\s*", tl):
@@ -169,6 +175,15 @@ def parse_address(full):
             continue
         if re.match(r"^(с\.|п\.|пгт|ст\.\s*|пос\.)", tl):
             comps["addr_settlement"] = re.sub(r"^(с\.|п\.|пгт|ст\.|пос\.)\s*", "", t, flags=re.I).strip()
+            continue
+        # «ул. Советская», «просп. Ленина» — тип улицы в начале токена.
+        if not comps["addr_street"] and re.search(r"(ул\b|улица|просп\b|проспект|пр-т|пр\b|пер\b|переулок|проезд|бул\b|бульвар|шоссе|наб\b|набережная|дорога)", tl):
+            comps["addr_street"] = t
+            continue
+        # «КИРОВА УЛ», «КИРОВА ПРОСП» — тип улицы в конце заглавного токена
+        # (типичный формат выгрузок КИ).
+        if not comps["addr_street"] and t == t.upper() and re.search(r"\b(ул|просп|пр|пер|бул|наб|шоссе|проезд)\b\.?\s*$", tl):
+            comps["addr_street"] = t
             continue
         if not comps["addr_city"]:
             comps["addr_city"] = t
@@ -249,14 +264,19 @@ def loans_ip(lead_data):
     return [r for r in _list(_creditors_block(lead_data), "loans") if _is_ip_record(r)]
 
 
+def _tax_is_ip(rec):
+    """Поле «Раздел» из таблицы налогов блока 1: «ИП» — раздел II,
+    иначе (личный/пустой) — раздел I."""
+    section = str(_first(rec, ["section", "раздел"], default="")).strip().lower()
+    return bool(section) and ("ип" in section or "предприниматель" in section)
+
+
 def taxes_nonip(lead_data):
-    return _list(_creditors_block(lead_data), "taxes")
+    return [r for r in _list(_creditors_block(lead_data), "taxes") if not _tax_is_ip(r)]
 
 
 def taxes_ip(lead_data):
-    # Выгрузка ФНС не размечает предпринимательские платежи — оставляем
-    # в разделе I; при необходимости юрист перенесёт вручную.
-    return []
+    return [r for r in _list(_creditors_block(lead_data), "taxes") if _tax_is_ip(r)]
 
 
 # --- поля строк формы --------------------------------------------------------

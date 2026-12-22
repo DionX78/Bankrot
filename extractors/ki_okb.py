@@ -310,6 +310,12 @@ def _personal_fields(section):
     im = re.search(r"(?<!\d)\d{12}(?!\d)", section)
     if im:
         out["inn"] = im.group(0)
+    sn = _personal_val_after(section, "СНИЛС")
+    if sn:
+        m = re.search(r"(?<!\d)\d{3}[\s-]*\d{3}[\s-]*\d{3}[\s-]*\d{2}(?!\d)", sn)
+        if m:
+            dg = re.sub(r"\D", "", m.group(0))
+            out["snils"] = f"{dg[:3]}-{dg[3:6]}-{dg[6:9]} {dg[9:11]}"
     cit = _personal_val_after(section, "Признак иностранного гражданина")
     if cit:
         # Обрезаем по началу следующего источника («2. РУСИНТЕРФИНАНС…»)
