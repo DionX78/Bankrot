@@ -1159,7 +1159,7 @@
     opis_imushchestva: "Опись имущества гражданина — обязательное приложение к заявлению о банкротстве (форма утверждена приложением № 2 к приказу Минэкономразвития № 530). Прикладывается к заявлению обязательно. Важно правильное заполнение: суд проверяет по этой форме состав имущества, остатки на счетах и наличие залогов."
   };
 
-  function renderCourtDocCard(docType, docs) {
+  function renderCourtDocCard(docType, docs, protos) {
     const info = document.getElementById("court-info-" + docType);
     if (!info) return;
     const issues = courtIssues(courtChecklist || {});
@@ -1201,6 +1201,22 @@
     } else if (!infos.length) {
       html += "<div style=\"color:#999;\">Файл ещё не формировался.</div>";
     }
+    // Протоколы формирования: строка цветом по уровню (⛔ красная, 🟡 жёлтая, ✅ зелёная).
+    if (protos && protos.length) {
+      html += protos.map(d => {
+        const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
+        const bg = d.doc_title && d.doc_title.includes("⛔") ? "#fdecea"
+                 : d.doc_title && d.doc_title.includes("🟡") ? "#fff9d6"
+                 : "#e8f5e9";
+        return `<li style="background:${bg};">
+          <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📋 ${fileName}</span>
+          <div style="display:flex; gap:5px;">
+            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
+            <button onclick="deleteDoc(${d.id})" style="padding:6px 10px; background:#ffcccc; color:red; border:none; border-radius:4px; cursor:pointer;">✖</button>
+          </div>
+        </li>`;
+      }).join("");
+    }
     info.innerHTML = html;
   }
 
@@ -1211,7 +1227,9 @@
       const data = await res.json();
       const docs = data.documents || [];
      ["spisok_kreditorov", "opis_imushchestva"].forEach(t =>
-        renderCourtDocCard(t, docs.filter(d => d.doc_type === t)));
+        renderCourtDocCard(t,
+          docs.filter(d => d.doc_type === t),
+          docs.filter(d => d.doc_type === t + "_protocol")));
     } catch (e) {
       console.log("Ошибка загрузки судебных документов:", e);
     }
@@ -1246,6 +1264,8 @@
       if (res.ok && data.ok) {
         let msg = "Документ сгенерирован и сохранён в папке лида.";
         if (data.replaced) msg += "\nПредыдущая версия документа удалена.";
+        if (data.protocol_level === "error") msg += "\nПротокол формирования: ⛔ есть обязательные проблемы — см. красную строку протокола.";
+        else if (data.protocol_level === "warn") msg += "\nПротокол формирования: 🟡 есть замечания — см. жёлтую строку протокола.";
         if (data.warn_human && data.warn_human.length) msg += "\nСоветуем дополнить: " + data.warn_human.join(", ");
         alert(msg);
         loadCourtTab();

@@ -10,7 +10,7 @@ from .common import _first, _s, _block, _list
 
 # --- кредиторы ---------------------------------------------------------------
 
-def _is_ip_record(rec):
+def is_ip_record(rec):
     """Признак записи по предпринимательской деятельности."""
     if not isinstance(rec, dict):
         return False
@@ -28,27 +28,42 @@ def _creditors_block(lead_data):
     return _block(lead_data, "creditors")
 
 
+def loans(lead_data):
+    return _list(_creditors_block(lead_data), "loans")
+
+
 def loans_nonip(lead_data):
-    return [r for r in _list(_creditors_block(lead_data), "loans") if not _is_ip_record(r)]
+    return [r for r in loans(lead_data) if not is_ip_record(r)]
 
 
 def loans_ip(lead_data):
-    return [r for r in _list(_creditors_block(lead_data), "loans") if _is_ip_record(r)]
+    return [r for r in loans(lead_data) if is_ip_record(r)]
 
 
-def _tax_is_ip(rec):
-    """Поле «Раздел» из таблицы налогов блока 1: «ИП» — раздел II,
-    иначе (личный/пустой) — раздел I."""
+def is_tax_ip(rec):
+    """Поле «Раздел» из таблицы налогов блока 1: ИП/предпринимательская —
+    раздел II, личное/пустое — раздел I. Значения из админки — "personal"
+    и "business" (select), плюс всякие рукописные варианты («ИП», «Личный»)."""
     section = str(_first(rec, ["section", "раздел"], default="")).strip().lower()
-    return bool(section) and ("ип" in section or "предприниматель" in section)
+    if not section:
+        return False
+    if section in ("business", "ip"):
+        return True
+    if section in ("personal", "личный", "личное"):
+        return False
+    return "ип" in section or "предприниматель" in section
+
+
+def taxes(lead_data):
+    return _list(_creditors_block(lead_data), "taxes")
 
 
 def taxes_nonip(lead_data):
-    return [r for r in _list(_creditors_block(lead_data), "taxes") if not _tax_is_ip(r)]
+    return [r for r in taxes(lead_data) if not is_tax_ip(r)]
 
 
 def taxes_ip(lead_data):
-    return [r for r in _list(_creditors_block(lead_data), "taxes") if _tax_is_ip(r)]
+    return [r for r in taxes(lead_data) if is_tax_ip(r)]
 
 
 # --- поля строк формы --------------------------------------------------------

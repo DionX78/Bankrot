@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 import court_docs.generator as generator
 import court_docs.mapping as mapping
+import court_docs.protocol as protocol
 import leads
 
 router = APIRouter(prefix="/api/admin/leads/{lead_id}/court_docs")
@@ -72,7 +73,8 @@ def checklist(doc_type, lead_data):
     loans = mapping.loans_nonip(lead_data)
     loans_ip = mapping.loans_ip(lead_data)
     taxes = mapping.taxes_nonip(lead_data)
-    n_cred = len(loans) + len(loans_ip) + len(taxes)
+    taxes_ip = mapping.taxes_ip(lead_data)
+    n_cred = len(loans) + len(loans_ip) + len(taxes) + len(taxes_ip)
     if doc_type == "spisok_kreditorov":
         if n_cred == 0:
             issues.append({"level": "warn", "doc": "spisok_kreditorov",
@@ -87,6 +89,8 @@ def checklist(doc_type, lead_data):
                 parts.append(f"предпринимательских: {len(loans_ip)}")
             if taxes:
                 parts.append(f"обязательных платежей: {len(taxes)}")
+            if taxes_ip:
+                parts.append(f"обязательных платежей по ИП: {len(taxes_ip)}")
             issues.append({"level": "info", "doc": "spisok_kreditorov",
                            "text": "Данные блока 1: " + ", ".join(parts) + "."})
 
@@ -154,7 +158,10 @@ async def generate_court_doc(lead_id: int, request: Request):
     # Прежние версии этого же документа не множим: удаляем файл и запись в БД.
     replaced = False
     for d in (leads.get_documents_by_lead(lead_id) or []):
-        if d.get("doc_type") == doc_type and d.get("block_type") == "court":
+        # Прежний протокол того же документа тоже пересоздаём: числа страниц
+        # в имени могут измениться, а старый протокол описывал старый файл.
+        if (d.get("doc_type") in (doc_type, doc_type + "_protocol")
+                and d.get("block_type") == "court"):
             try:
                 if d.get("file_path") and os.path.exists(d["file_path"]):
                     os.remove(d["file_path"])
@@ -179,5 +186,19 @@ async def generate_court_doc(lead_id: int, request: Request):
 
     leads.save_document(lead_id, doc_type, path, block_type="court",
                         doc_title=generator.DOC_TITLES[doc_type])
-    return {"ok": True, "file": path, "warn_human": chk["warn_human"],
+
+    # Протокол формирования: текстовый снимок рядом с документом. Уровень
+    # (error/warn/ok) задаёт цвет строки протокола в админке.
+    proto_text, proto_level = protocol.build(
+        doc_type, generator.DOC_TITLES[doc_type], lead_data,
+        base_issues=chk["issues"], docx_name=os.path.basename(path))
+    proto_path = os.path.join(base_dir, protocol.protocol_name(path))
+    with open(proto_path, "w", encoding="utf-8") as f:
+        f.write(proto_text)
+    proto_title = f"Протокол: {generator.DOC_TITLES[doc_type]} ({protocol.MARKS[proto_level]})"
+    leads.save_document(lead_id, doc_type + "_protocol", proto_path,
+                        block_type="court", doc_title=proto_title)
+
+    return {"ok": True, "file": path, "protocol": proto_path,
+            "protocol_level": proto_level, "warn_human": chk["warn_human"],
             "replaced": replaced}
