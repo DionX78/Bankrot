@@ -12,11 +12,8 @@
 Лишние прототипы удаляются; если записей нет — остаётся одна строка
 с пометкой «отсутствуют».
 """
-import glob
 import os
 import re
-import subprocess
-import tempfile
 from copy import deepcopy
 
 from docx import Document
@@ -326,61 +323,6 @@ _FILLERS = {
 }
 
 
-def _page_count(docx_path):
-    """Число страниц DOCX через рендер LibreOffice.
-
-    Word сам не знает число страниц — это свойство рендера. Считаем честно:
-    конвертируем в PDF через LibreOffice и читаем количество страниц.
-    Если LibreOffice или pypdf недоступны — None, имя файла будет без «стр».
-    Причина обязательно пишется в журнал (stderr → journalctl), чтобы
-    «имя без страниц» не оставалось молчаливой загадкой.
-    """
-    import sys
-    try:
-        from pypdf import PdfReader
-    except ImportError:
-        print("[generator] pypdf не установлен — имя файла без количества страниц", file=sys.stderr)
-        return None
-    with tempfile.TemporaryDirectory() as td:
-        # Свой профиль и свой HOME: LibreOffice не должен упираться в залоченный
-        # профиль сервисного пользователя и работать только с «системной» средой.
-        env = {**os.environ, "HOME": td}
-        try:
-            r = subprocess.run(
-                ["soffice", "--headless",
-                 f"-env:UserInstallation=file://{td}/lo",
-                 "--convert-to", "pdf", "--outdir", td, docx_path],
-                timeout=60, env=env,
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            )
-            if r.returncode != 0:
-                print(f"[generator] soffice код {r.returncode}: "
-                      f"{r.stderr.decode('utf-8', 'ignore')[-300:]}", file=sys.stderr)
-                return None
-            pdfs = glob.glob(os.path.join(td, "*.pdf"))
-            if not pdfs:
-                print("[generator] soffice не создал PDF — имя файла без количества страниц", file=sys.stderr)
-                return None
-            return len(PdfReader(pdfs[0]).pages)
-        except Exception as e:
-            print(f"[generator] подсчёт страниц не удался: {e!r}", file=sys.stderr)
-            return None
-
-
-def _save_with_pages(doc, title, base_dir):
-    """Сохраняет документ с именем формата «Мой арбитр»: суть документа +
-    количество страниц («Опись имущества гражданина 6 стр.docx»).
-    Если число страниц посчитать не удалось — просто «Название.docx»."""
-    path = os.path.join(base_dir, f"{title}.docx")
-    doc.save(path)
-    pages = _page_count(path)
-    if pages:
-        renamed = os.path.join(base_dir, f"{title} {pages} стр.docx")
-        os.replace(path, renamed)
-        path = renamed
-    return path
-
-
 def generate(doc_type, lead_data, base_dir):
     """Собирает документ и сохраняет его в base_dir. Возвращает путь к файлу."""
     if doc_type not in _FILLERS:
@@ -391,4 +333,6 @@ def generate(doc_type, lead_data, base_dir):
     doc = Document(tpl)
     _FILLERS[doc_type](doc, lead_data)
     os.makedirs(base_dir, exist_ok=True)
-    return _save_with_pages(doc, DOC_TITLES[doc_type], base_dir)
+    path = os.path.join(base_dir, f"{DOC_TITLES[doc_type]}.docx")
+    doc.save(path)
+    return path

@@ -82,6 +82,8 @@
   .step-label { font-weight: 600; font-size: 13px; color: #333; white-space: nowrap; }
   .link-more { color: var(--primary); font-weight: 600; text-decoration: none; cursor: pointer; }
   .link-more:hover { text-decoration: underline; }
+  .modal-overlay.promo-overlay { justify-content: center; align-items: center; }
+  .modal-content.promo-content { max-width: 720px; height: auto; max-height: 85%; }
   .block-actions button { padding: 8px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; border: none; font-weight: bold; }
   .btn-add { background: #e2e8f0; color: #333; }
   .btn-extract { background: var(--primary); color: #fff; }
@@ -124,6 +126,7 @@
     .filters { flex-direction: column; }
     .filter-btn { width: 100%; text-align: center; }
     .modal-content { max-width: 100%; padding: 20px; }
+    .modal-content.promo-content { max-width: 100%; max-height: 90%; }
     th, td { padding: 10px; font-size: 14px; }
     .container { padding: 0 10px; margin: 20px auto; }
   }
@@ -433,8 +436,8 @@
 </div>
 
 <!-- МОДАЛЬНОЕ ОКНО: ПОДРОБНЕЕ ОБ ЭКОНОМИИ -->
-<div id="promo-modal" class="modal-overlay" onclick="closePromoModal()">
-  <div class="modal-content" style="max-width:720px; height:auto; max-height:85%; min-height:0;" onclick="event.stopPropagation()">
+<div id="promo-modal" class="modal-overlay promo-overlay" onclick="closePromoModal()">
+  <div class="modal-content promo-content" onclick="event.stopPropagation()">
     <span class="modal-close" onclick="closePromoModal()">&times;</span>
     <h2 style="margin-top:0; color:var(--dark);">Как сэкономить до 50% на банкротстве</h2>
     <div style="font-size:14px; line-height:1.65; color:#333;">
