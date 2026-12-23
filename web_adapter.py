@@ -561,11 +561,27 @@ async def download_document(doc_id: int):
 
 @app.delete("/api/admin/documents/{doc_id}")
 async def delete_document(doc_id: int):
-    """Удаляет документ с сервера и из базы."""
+    """Удаляет документ с сервера и из базы.
+
+    Протоколы формирования (doc_type «<тип>_protocol») живут вместе со своим
+    судебным документом: удаляются вместе с ним и кнопки удаления в админке
+    не имеют — правят их только переформирование документа."""
     doc = leads.get_document_by_id(doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Документ не найден")
-        
+
+    if (doc.get("block_type") == "court"
+            and not doc.get("doc_type", "").endswith("_protocol")):
+        for p in (leads.get_documents_by_lead(doc["lead_id"]) or []):
+            if (p.get("doc_type") == doc["doc_type"] + "_protocol"
+                    and p.get("block_type") == "court"):
+                try:
+                    if p.get("file_path") and os.path.exists(p["file_path"]):
+                        os.remove(p["file_path"])
+                except OSError:
+                    pass
+                leads.delete_document_by_id(p["id"])
+
     # Удаляем файл с диска вместе с его кэш-файлами
     abs_path = os.path.abspath(doc["file_path"])
     folder = os.path.dirname(abs_path)

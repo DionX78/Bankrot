@@ -1205,15 +1205,12 @@
     if (protos && protos.length) {
       html += protos.map(d => {
         const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
-        const bg = d.doc_title && d.doc_title.includes("⛔") ? "#fdecea"
-                 : d.doc_title && d.doc_title.includes("🟡") ? "#fff9d6"
+        const bg = d.doc_title && d.doc_title.includes("(есть ошибки)") ? "#fdecea"
+                 : d.doc_title && d.doc_title.includes("(есть замечания)") ? "#fff9d6"
                  : "#e8f5e9";
         return `<li style="background:${bg};">
           <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📋 ${fileName}</span>
-          <div style="display:flex; gap:5px;">
-            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
-            <button onclick="deleteDoc(${d.id})" style="padding:6px 10px; background:#ffcccc; color:red; border:none; border-radius:4px; cursor:pointer;">✖</button>
-          </div>
+          <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
         </li>`;
       }).join("");
     }
@@ -1264,8 +1261,8 @@
       if (res.ok && data.ok) {
         let msg = "Документ сгенерирован и сохранён в папке лида.";
         if (data.replaced) msg += "\nПредыдущая версия документа удалена.";
-        if (data.protocol_level === "error") msg += "\nПротокол формирования: ⛔ есть обязательные проблемы — см. красную строку протокола.";
-        else if (data.protocol_level === "warn") msg += "\nПротокол формирования: 🟡 есть замечания — см. жёлтую строку протокола.";
+        if (data.protocol_level === "error") msg += "\nПротокол формирования:\nесть обязательные проблемы — см. красную строку протокола.";
+        else if (data.protocol_level === "warn") msg += "\nПротокол формирования:\nесть замечания — см. жёлтую строку протокола.";
         if (data.warn_human && data.warn_human.length) msg += "\nСоветуем дополнить: " + data.warn_human.join(", ");
         alert(msg);
         loadCourtTab();

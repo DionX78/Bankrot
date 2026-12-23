@@ -195,7 +195,10 @@ async def generate_court_doc(lead_id: int, request: Request):
     proto_path = os.path.join(base_dir, protocol.protocol_name(path))
     with open(proto_path, "w", encoding="utf-8") as f:
         f.write(proto_text)
-    proto_title = f"Протокол: {generator.DOC_TITLES[doc_type]} ({protocol.MARKS[proto_level]})"
+    # В doc_title — текстовый маркер, а не эмодзи: не во всех системах эмодзи
+    # отрисовываются, а цвет строки протокола во фронте ищет именно этот текст.
+    proto_word = {"error": "есть ошибки", "warn": "есть замечания", "ok": "без замечаний"}[proto_level]
+    proto_title = f"Протокол ({proto_word})"
     leads.save_document(lead_id, doc_type + "_protocol", proto_path,
                         block_type="court", doc_title=proto_title)
 
