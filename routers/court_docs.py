@@ -184,8 +184,10 @@ async def generate_court_doc(lead_id: int, request: Request):
     except FileNotFoundError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+    # doc_title = имя файла на диске (формат «Мой арбитр»: суть + N стр),
+    # чтобы в БД и в админке названия совпадали с реальными файлами.
     leads.save_document(lead_id, doc_type, path, block_type="court",
-                        doc_title=generator.DOC_TITLES[doc_type])
+                        doc_title=os.path.basename(path))
 
     # Протокол формирования: текстовый снимок рядом с документом. Уровень
     # (error/warn/ok) задаёт цвет строки протокола в админке.
@@ -198,7 +200,9 @@ async def generate_court_doc(lead_id: int, request: Request):
     # В doc_title — текстовый маркер, а не эмодзи: не во всех системах эмодзи
     # отрисовываются, а цвет строки протокола во фронте ищет именно этот текст.
     proto_word = {"error": "есть ошибки", "warn": "есть замечания", "ok": "без замечаний"}[proto_level]
-    proto_title = f"Протокол ({proto_word})"
+    # В doc_title — имя файла на диске + маркер уровня: маркер нужен фронту
+    # для цвета строки протокола и в списке файлов не отображается.
+    proto_title = f"{os.path.basename(proto_path)} ({proto_word})"
     leads.save_document(lead_id, doc_type + "_protocol", proto_path,
                         block_type="court", doc_title=proto_title)
 

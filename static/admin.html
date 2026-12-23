@@ -80,6 +80,8 @@
 
   .block-actions { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; align-items: center; }
   .step-label { font-weight: 600; font-size: 13px; color: #333; white-space: nowrap; }
+  .link-more { color: var(--primary); font-weight: 600; text-decoration: none; cursor: pointer; }
+  .link-more:hover { text-decoration: underline; }
   .block-actions button { padding: 8px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; border: none; font-weight: bold; }
   .btn-add { background: #e2e8f0; color: #333; }
   .btn-extract { background: var(--primary); color: #fff; }
@@ -225,6 +227,12 @@
 
       <!-- СКРЫТЫЙ INPUT ДЛЯ ФАЙЛОВ (общий) -->
       <input type="file" id="hidden-file-input" class="file-input" accept="image/*,.pdf,.xlsx,.xls">
+
+      <!-- ПРОДАЮЩИЙ ИНФО-БЛОК -->
+      <div class="block-hint">
+        <b>Сэкономьте до 50% на банкротстве.</b> Всё, что юрист обычно собирает за плату — кредитные отчёты, выписки по счетам, налоги, имущество, — вы добавляете здесь сами, а система распознаёт документы и заполняет графы за вас. Чем полнее и точнее данные, тем меньше работы юристу — и тем дешевле для вас: подготовка заявления и сопровождение обойдутся вдвое дешевле. Хотите пройти всё самостоятельно — на вкладке «Выгрузка для суда» система бесплатно сформирует документы по официальным формам, останется только подать их в суд.
+        <div style="margin-top:6px;"><a class="link-more" href="#" onclick="openPromoModal(); return false;">Подробнее о том, как это работает</a></div>
+      </div>
 
       <!-- БЛОК 0: ЛИЧНЫЕ ДАННЫЕ -->
       <div class="data-block" id="block-personal">
@@ -424,6 +432,24 @@
   </div>
 </div>
 
+<!-- МОДАЛЬНОЕ ОКНО: ПОДРОБНЕЕ ОБ ЭКОНОМИИ -->
+<div id="promo-modal" class="modal-overlay" onclick="closePromoModal()">
+  <div class="modal-content" style="max-width:720px; height:auto; max-height:85%; min-height:0;" onclick="event.stopPropagation()">
+    <span class="modal-close" onclick="closePromoModal()">&times;</span>
+    <h2 style="margin-top:0; color:var(--dark);">Как сэкономить до 50% на банкротстве</h2>
+    <div style="font-size:14px; line-height:1.65; color:#333;">
+      <p><b>Почему это дешевле.</b> Обычно юрист часами вытягивает у клиента сведения: какие кредиты, где имущество, сколько налогов и какие счета открыты. Каждая консультация — время и деньги, а данные всё равно перепроверяются по документам.</p>
+      <p>Здесь всё наоборот: вы один раз загружаете свои документы (кредитный отчёт, выгрузку из налоговой, выписки), и система сама распознаёт их и разложит по графам. Останется проверить таблицы и поправить то, что не совпало, — материалы дела готовы.</p>
+      <h3 style="color:var(--dark); margin:18px 0 6px;">Два пути — оба выгодные</h3>
+      <p><b>Всё сам — бесплатно.</b> На вкладке «Выгрузка для суда» система сформирует список кредиторов, опись имущества и далее заявление о банкротстве по официальным формам (приказ МЭР № 530). Перед каждой выгрузкой проходит самопроверка: протокол покажет, что стоит поправить, пока документы не ушли в суд.</p>
+      <p><b>С юристом — со скидкой 50%.</b> Когда данные уже собраны и проверены, юристу не нужно часами всё выспрашивать — поэтому подготовка заявления и сопровождение стоят вдвое дешевле стандартных. Юрист сверит документы с законом, подготовит заявление и доведёт дело до конца.</p>
+      <h3 style="color:var(--dark); margin:18px 0 6px;">Ваши данные — только ваши</h3>
+      <p>Всё, что вы загрузили, остаётся у вас. Юрист видит ровно то, что вы решите ему показать.</p>
+      <p><b>Итог:</b> заполните данные один раз — дальше решение за вами: пройти весь путь бесплатно или заплатить юристу вдвое меньше обычного.</p>
+    </div>
+  </div>
+</div>
+
 <script>
     // ВАЖНО: обращаемся через наш Nginx-префикс
   const API_URL = window.location.origin + "/bankrot_api";
@@ -564,6 +590,13 @@
   function closeModal(e) {
     if (e && e.target !== e.currentTarget) return;
     document.getElementById("lead-modal").classList.remove("active");
+  }
+
+  function openPromoModal() {
+    document.getElementById("promo-modal").classList.add("active");
+  }
+  function closePromoModal() {
+    document.getElementById("promo-modal").classList.remove("active");
   }
 
   async function changeStatus() {
