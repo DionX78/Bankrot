@@ -399,13 +399,13 @@
             <span class="step-label">Шаг 1.</span>
             <button class="btn-extract" onclick="generateCourtDoc('spisok_kreditorov', this)">📑 Сформировать список кредиторов и должников</button>
           </div>
-          <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin-bottom:15px;">Загрузка…</div>
+          <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin:8px 0 15px;">Загрузка…</div>
 
           <div class="block-actions" style="margin-bottom:0;">
             <span class="step-label">Шаг 2.</span>
             <button class="btn-extract" onclick="generateCourtDoc('opis_imushchestva', this)">🏠 Сформировать опись имущества</button>
           </div>
-          <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; margin-top:8px; margin-bottom:15px;"></div></div>
+          <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; margin:8px 0 15px;"></div></div>
       </div>
 
     </div>
@@ -1187,7 +1187,8 @@
     if (docs.length) {
       html += "<ul class=\"docs-list\" style=\"margin-top:8px;\">"
         + docs.map(d => {
-          const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
+          // Показываем реальное имя файла с диска — формат «Мой арбитр»: суть + N стр
+          const fileName = d.file_path.split('/').pop() || d.file_path.split('\\').pop();
           return `<li>
           <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📄 ${fileName}</span>
           <div style="display:flex; gap:5px;">
@@ -1197,7 +1198,7 @@
         </li>`;
         }).join("")
         + (protos || []).map(d => {
-          const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
+          const fileName = d.file_path.split('/').pop() || d.file_path.split('\\').pop();
           const cls = d.doc_title && d.doc_title.includes("(есть ошибки)") ? "proto-name-error"
                    : d.doc_title && d.doc_title.includes("(есть замечания)") ? "proto-name-warn"
                    : "proto-name-ok";
