@@ -12,9 +12,11 @@
 Лишние прототипы удаляются; если записей нет — остаётся одна строка
 с пометкой «отсутствуют».
 """
+import glob
 import os
 import re
-import time
+import subprocess
+import tempfile
 from copy import deepcopy
 
 from docx import Document
@@ -200,13 +202,6 @@ def _fill_creditors(doc, lead_data):
 
 # --- опись имущества ---------------------------------------------------------
 
-def _opis_group_header(row):
-    """Заголовок группы из ячейки «Вид и наименование имущества»: текст до «1)»."""
-    cells = _unique_cells(row)
-    txt = cells[1].text if len(cells) > 1 else ""
-    return txt.split("1)")[0].strip()
-
-
 def _fill_opis_group_rows(table, grouped, data_writer):
     """Разделы I/II описи: строки-группы («1.1» ... «2.7»). Группу с записями
     превращаем в строку-заголовок (только название группы) плюс строку данных
@@ -217,11 +212,14 @@ def _fill_opis_group_rows(table, grouped, data_writer):
         if not proto:
             continue
         row = proto[0]
-        header = _opis_group_header(row)
         blank_tr = deepcopy(row._tr)
         cells = _unique_cells(row)
         if len(cells) >= 2:
-            _set_cell_text(cells[1], header)
+            # Название группы не переписываем, а лишь убираем лишние пункты
+            # «1)», «2)» — так в заголовке сохраняется настоящая сноска Word
+            # (например, <5> у «Земельные участки»).
+            for extra in cells[1].paragraphs[1:]:
+                extra._element.getparent().remove(extra._element)
             for c in cells[2:]:
                 _set_cell_text(c, "")
         prev = row
@@ -328,6 +326,44 @@ _FILLERS = {
 }
 
 
+def _page_count(docx_path):
+    """Число страниц DOCX через рендер LibreOffice.
+
+    Word сам не знает число страниц — это свойство рендера. Считаем честно:
+    конвертируем в PDF через LibreOffice и читаем количество страниц.
+    Если LibreOffice или pypdf недоступны — None, имя файла будет без «стр».
+    """
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return None
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            subprocess.run(
+                ["soffice", "--headless", "--convert-to", "pdf", "--outdir", td, docx_path],
+                check=True, timeout=60,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            pdfs = glob.glob(os.path.join(td, "*.pdf"))
+            return len(PdfReader(pdfs[0]).pages) if pdfs else None
+        except Exception:
+            return None
+
+
+def _save_with_pages(doc, title, base_dir):
+    """Сохраняет документ с именем формата «Мой арбитр»: суть документа +
+    количество страниц («Опись имущества гражданина 6 стр.docx»).
+    Если число страниц посчитать не удалось — просто «Название.docx»."""
+    path = os.path.join(base_dir, f"{title}.docx")
+    doc.save(path)
+    pages = _page_count(path)
+    if pages:
+        renamed = os.path.join(base_dir, f"{title} {pages} стр.docx")
+        os.replace(path, renamed)
+        path = renamed
+    return path
+
+
 def generate(doc_type, lead_data, base_dir):
     """Собирает документ и сохраняет его в base_dir. Возвращает путь к файлу."""
     if doc_type not in _FILLERS:
@@ -338,7 +374,4 @@ def generate(doc_type, lead_data, base_dir):
     doc = Document(tpl)
     _FILLERS[doc_type](doc, lead_data)
     os.makedirs(base_dir, exist_ok=True)
-    fname = f"{int(time.time())}_{DOC_TITLES[doc_type]}.docx"
-    path = os.path.join(base_dir, fname)
-    doc.save(path)
-    return path
+    return _save_with_pages(doc, DOC_TITLES[doc_type], base_dir)
