@@ -90,6 +90,27 @@ def checklist(doc_type, lead_data):
             issues.append({"level": "info", "doc": "spisok_kreditorov",
                            "text": "Данные блока 1: " + ", ".join(parts) + "."})
 
+    if doc_type == "opis_imushchestva":
+        n_re = len(mapping.real_estate(lead_data))
+        n_mov = len(mapping.movable(lead_data))
+        n_acc = len(mapping.accounts(lead_data))
+        if n_re + n_mov + n_acc == 0:
+            issues.append({"level": "warn", "doc": "opis_imushchestva",
+                           "text": "Блок «Имущество» пуст — все разделы формы "
+                                   "останутся пустыми. Если имущество есть, "
+                                   "заполните блок 2 на вкладке «Документы и Данные» "
+                                   "и сохраните."})
+        else:
+            parts = []
+            if n_re:
+                parts.append(f"недвижимости: {n_re}")
+            if n_mov:
+                parts.append(f"движимого имущества: {n_mov}")
+            if n_acc:
+                parts.append(f"счетов: {n_acc}")
+            issues.append({"level": "info", "doc": "opis_imushchestva",
+                           "text": "Данные блока 2: " + ", ".join(parts) + "."})
+
     return {
         "missing": missing,
         "missing_human": [_HUMAN.get(f, f) for f in missing],
@@ -104,7 +125,13 @@ async def court_docs_checklist(lead_id: int):
     lead = leads.get_lead_by_id(lead_id)
     if not lead:
         raise HTTPException(status_code=404, detail="Лид не найден")
-    return checklist("spisok_kreditorov", lead.get("lead_data", {}))
+    lead_data = lead.get("lead_data", {})
+    # Общие issues одинаковые для всех документов; doc-специфичные добавляем
+    # для каждого документа, чтобы UI отрисовал карточку каждой кнопки.
+    result = checklist("spisok_kreditorov", lead_data)
+    extra = checklist("opis_imushchestva", lead_data)
+    result["issues"] += [i for i in extra["issues"] if i["doc"] == "opis_imushchestva"]
+    return result
 
 
 @router.post("/generate")

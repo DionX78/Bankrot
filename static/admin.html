@@ -395,10 +395,9 @@
           <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin-bottom:15px;">Загрузка…</div>
 
           <div class="block-actions" style="margin-bottom:0;">
-            <button class="btn-extract" disabled style="opacity:0.55; cursor:not-allowed;" title="Следующий этап разработки">🏠 Сформировать опись имущества</button>
+            <button class="btn-extract" onclick="generateCourtDoc('opis_imushchestva', this)">🏠 Сформировать опись имущества</button>
           </div>
-                    <div id="court-info-opis_imushchestva" style="background:#fff9d6; border:1px solid #f0e2a0; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#5c5330; margin-top:8px; line-height:1.5;">Документ в разработке: будет собираться из блока «Имущество». Это обязательное приложение к заявлению о банкротстве (форма утверждена приложением № 2 к приказу Минэкономразвития № 530) — важно правильное заполнение.</div>
-        </div>
+                    <div id="court-info-opis_imushchestva" style="margin-top:8px;"></div></div>
       </div>
 
     </div>
@@ -1156,7 +1155,8 @@
   }
 
   const COURT_DOC_INFO = {
-    spisok_kreditorov: "Список кредиторов и должников гражданина — обязательное приложение к заявлению о банкротстве (форма утверждена приложением № 1 к приказу Минэкономразвития № 530). Прикладывается к заявлению обязательно. Важно правильное заполнение: суд проверяет по этой форме реквизиты и суммы долгов."
+    spisok_kreditorov: "Список кредиторов и должников гражданина — обязательное приложение к заявлению о банкротстве (форма утверждена приложением № 1 к приказу Минэкономразвития № 530). Прикладывается к заявлению обязательно. Важно правильное заполнение: суд проверяет по этой форме реквизиты и суммы долгов.",
+    opis_imushchestva: "Опись имущества гражданина — обязательное приложение к заявлению о банкротстве (форма утверждена приложением № 2 к приказу Минэкономразвития № 530). Прикладывается к заявлению обязательно. Важно правильное заполнение: суд проверяет по этой форме состав имущества, остатки на счетах и наличие залогов."
   };
 
   function renderCourtDocCard(docType, docs) {
@@ -1164,7 +1164,7 @@
     if (!info) return;
     const issues = courtIssues(courtChecklist || {});
     const errors = issues.filter(i => i.level === "error");
-    const warns = issues.filter(i => i.level === "warn");
+    const warns = issues.filter(i => i.level === "warn" && (!i.doc || i.doc === docType));
     const infos = issues.filter(i => i.level === "info" && i.doc === docType);
 
     const baseStyle = "font-size:12.5px; line-height:1.5; padding:10px 12px; border-radius:8px; ";
@@ -1180,7 +1180,7 @@
     } else if (warns.length) {
       boxHtml += "<div style=\"color:#7a5c00; margin-top:4px;\">🟡 Генерация возможна, но рекомендуется дополнить:<br>• " + warns.map(i => i.text).join("<br>• ") + "</div>";
     } else {
-      boxHtml += "<div style=\"color:#1b5e20; margin-top:4px;\">✅ Данные для генерации заполнены корректно.</div>";
+      boxHtml += "<div style=\"color:#1b5e20; margin-top:4px;\">✅ Личные данные для генерации заполнены корректно.</div>";
     }
     if (infos.length) {
       boxHtml += "<div style=\"color:#1b5e20; margin-top:4px;\">✔ " + infos.map(i => i.text).join("; ") + "</div>";
@@ -1210,7 +1210,7 @@
       const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/documents`);
       const data = await res.json();
       const docs = data.documents || [];
-      ["spisok_kreditorov"].forEach(t =>
+     ["spisok_kreditorov", "opis_imushchestva"].forEach(t =>
         renderCourtDocCard(t, docs.filter(d => d.doc_type === t)));
     } catch (e) {
       console.log("Ошибка загрузки судебных документов:", e);
@@ -1230,6 +1230,11 @@
       const credEmptyWarn = courtIssues(chk).some(i => i.level === "warn" && /Кредиторы/.test(i.text));
       if (docType === "spisok_kreditorov" && credEmptyWarn) {
         const ok = confirm("Блок «Кредиторы» пуст.\n\nЕсли кредиторов и обязательных платежей действительно нет — жмите OK, в форме будет пометка «отсутствуют».\nЕсли долги есть — заполните блок 1 на вкладке «Документы и Данные» и сохраните.");
+        if (!ok) return;
+      }
+      const propEmptyWarn = courtIssues(chk).some(i => i.level === "warn" && /Имущество/.test(i.text));
+      if (docType === "opis_imushchestva" && propEmptyWarn) {
+        const ok = confirm("Блок «Имущество» пуст.\n\nЕсли имущества и счетов действительно нет — жмите OK, в форме останется пустой бланк.\nЕсли имущество есть — заполните блок 2 на вкладке «Документы и Данные» и сохраните.");
         if (!ok) return;
       }
       const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/generate`, {

@@ -18,6 +18,7 @@ import time
 from copy import deepcopy
 
 from docx import Document
+from docx.oxml.ns import qn
 from docx.table import _Row
 
 from court_docs import mapping
@@ -26,6 +27,7 @@ TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templa
 
 DOC_TITLES = {
     "spisok_kreditorov": "Список кредиторов и должников гражданина",
+    "opis_imushchestva": "Опись имущества гражданина",
 }
 
 _NUM_RE = re.compile(r"^(\d+)\.(\d+)$")
@@ -65,11 +67,16 @@ def _unique_cells(row):
 
 
 def _set_cell_text(cell, text):
+    """Полностью заменяет содержимое ячейки на text: первый параграф чистим
+    от всех элементов, кроме свойств (в т.ч. гиперссылок-сносок бланка),
+    лишние параграфы удаляем."""
     for p in cell.paragraphs[1:]:
         p._element.getparent().remove(p._element)
     p = cell.paragraphs[0]
-    for r in list(p.runs):
-        r._element.getparent().remove(r._element)
+    for el in list(p._element):
+        if el.tag == qn("w:pPr"):
+            continue
+        p._element.remove(el)
     if text:
         p.add_run(str(text))
 
@@ -78,6 +85,12 @@ def _row_section(row):
     """'1' для строк '1.1'..'1.3', '2' для '2.1'..'2.3', иначе None."""
     m = _NUM_RE.match(row.cells[0].text.strip())
     return m.group(1) if m else None
+
+
+def _row_num(row):
+    """Точный номер строки ('1.1', '3.2') — для групп описи имущества."""
+    t = row.cells[0].text.strip()
+    return t if _NUM_RE.match(t) else None
 
 
 def _fill_block(table, section, records, writer, empty_text="отсутствуют"):
@@ -185,8 +198,133 @@ def _fill_creditors(doc, lead_data):
     _fill_block(tables[2], "2", mapping.taxes_ip(lead_data), _payments_writer("2"))
 
 
+# --- опись имущества ---------------------------------------------------------
+
+def _opis_group_header(row):
+    """Заголовок группы из ячейки «Вид и наименование имущества»: текст до «1)»."""
+    cells = _unique_cells(row)
+    txt = cells[1].text if len(cells) > 1 else ""
+    return txt.split("1)")[0].strip()
+
+
+def _fill_opis_group_rows(table, grouped, data_writer):
+    """Разделы I/II описи: строки-группы («1.1» ... «2.7»). Группу с записями
+    превращаем в строку-заголовок (только название группы) плюс строку данных
+    на каждый объект. Пустую группу не трогаем — в бланке остаётся её штатный
+    вид с пунктами «1)», «2)» для ручного заполнения."""
+    for sec, recs in grouped.items():
+        proto = [r for r in table.rows if _row_num(r) == sec]
+        if not proto:
+            continue
+        row = proto[0]
+        header = _opis_group_header(row)
+        blank_tr = deepcopy(row._tr)
+        cells = _unique_cells(row)
+        if len(cells) >= 2:
+            _set_cell_text(cells[1], header)
+            for c in cells[2:]:
+                _set_cell_text(c, "")
+        prev = row
+        for rec in recs:
+            new_tr = deepcopy(blank_tr)
+            prev._tr.addnext(new_tr)
+            prev = _Row(new_tr, row._parent)
+            data_writer(prev, rec)
+
+
+def _fill_opis_re(table, records):
+    grouped = {}
+    for rec in records:
+        grouped.setdefault(mapping.re_group(rec), []).append(rec)
+    _fill_opis_group_rows(table, grouped, _re_writer)
+
+
+def _fill_opis_mov(table, records):
+    grouped = {}
+    for rec in records:
+        grouped.setdefault(mapping.mov_group(rec), []).append(rec)
+    _fill_opis_group_rows(table, grouped, _mov_writer)
+
+
+def _re_writer(row, rec):
+    """Строка данных раздела I: №(пусто) | вид | собственность | адрес |
+    площадь | основание и стоимость | залог."""
+    cells = _unique_cells(row)
+    if len(cells) != 7:
+        return
+    _set_cell_text(cells[0], "")
+    vals = [
+        mapping.re_kind(rec),
+        mapping.re_ownership(rec),
+        mapping.re_location(rec),
+        mapping.re_area(rec),
+        mapping.re_basis_cost(rec),
+        mapping.pledge_text(rec),
+    ]
+    for c, v in zip(cells[1:], vals):
+        _set_cell_text(c, v)
+
+
+def _mov_writer(row, rec):
+    """Строка данных раздела II: №(пусто) | вид/модель | идентификационный
+    номер | собственность(нет) | место(нет) | стоимость | залог."""
+    cells = _unique_cells(row)
+    if len(cells) != 7:
+        return
+    _set_cell_text(cells[0], "")
+    vals = [
+        mapping.mov_model(rec),
+        mapping.mov_vin(rec),
+        "",
+        "",
+        mapping.mov_value(rec),
+        mapping.pledge_text(rec),
+    ]
+    for c, v in zip(cells[1:], vals):
+        _set_cell_text(c, v)
+
+
+def _fill_opis_accounts(table, records):
+    proto = [r for r in table.rows if _row_section(r) == "3"]
+    if not proto or not records:
+        return
+    while len(proto) < len(records):
+        src = proto[-1]
+        new_tr = deepcopy(src._tr)
+        src._tr.addnext(new_tr)
+        proto.append(_Row(new_tr, src._parent))
+    for i, rec in enumerate(records):
+        cells = _unique_cells(proto[i])
+        if len(cells) != 5:
+            continue
+        _set_cell_text(cells[0], f"3.{i + 1}")
+        vals = [
+            mapping.acc_bank(rec),
+            mapping.acc_kind(rec),
+            mapping.acc_opened(rec),
+            mapping.acc_balance(rec),
+        ]
+        for c, v in zip(cells[1:], vals):
+            _set_cell_text(c, v)
+
+
+def _fill_opis(doc, lead_data):
+    tables = doc.tables
+    # [0] инфо, [1] I. недвижимость, [2] II. движимое, [3] III. счета;
+    # [4] IV. акции/доли и [5] V. ценные бумаги — данных в блоке 2 нет,
+    # бланк оставляем как есть; [6] VI. наличные и иное имущество — аналогично.
+    if len(tables) < 4:
+        raise RuntimeError("Неожиданная структура шаблона: таблиц меньше ожидаемого")
+    info = mapping.personal(lead_data)
+    _fill_info_tables(doc, info)
+    _fill_opis_re(tables[1], mapping.real_estate(lead_data))
+    _fill_opis_mov(tables[2], mapping.movable(lead_data))
+    _fill_opis_accounts(tables[3], mapping.accounts(lead_data))
+
+
 _FILLERS = {
     "spisok_kreditorov": _fill_creditors,
+    "opis_imushchestva": _fill_opis,
 }
 
 
