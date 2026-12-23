@@ -332,21 +332,38 @@ def _page_count(docx_path):
     Word сам не знает число страниц — это свойство рендера. Считаем честно:
     конвертируем в PDF через LibreOffice и читаем количество страниц.
     Если LibreOffice или pypdf недоступны — None, имя файла будет без «стр».
+    Причина обязательно пишется в журнал (stderr → journalctl), чтобы
+    «имя без страниц» не оставалось молчаливой загадкой.
     """
+    import sys
     try:
         from pypdf import PdfReader
     except ImportError:
+        print("[generator] pypdf не установлен — имя файла без количества страниц", file=sys.stderr)
         return None
     with tempfile.TemporaryDirectory() as td:
+        # Свой профиль и свой HOME: LibreOffice не должен упираться в залоченный
+        # профиль сервисного пользователя и работать только с «системной» средой.
+        env = {**os.environ, "HOME": td}
         try:
-            subprocess.run(
-                ["soffice", "--headless", "--convert-to", "pdf", "--outdir", td, docx_path],
-                check=True, timeout=60,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            r = subprocess.run(
+                ["soffice", "--headless",
+                 f"-env:UserInstallation=file://{td}/lo",
+                 "--convert-to", "pdf", "--outdir", td, docx_path],
+                timeout=60, env=env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )
+            if r.returncode != 0:
+                print(f"[generator] soffice код {r.returncode}: "
+                      f"{r.stderr.decode('utf-8', 'ignore')[-300:]}", file=sys.stderr)
+                return None
             pdfs = glob.glob(os.path.join(td, "*.pdf"))
-            return len(PdfReader(pdfs[0]).pages) if pdfs else None
-        except Exception:
+            if not pdfs:
+                print("[generator] soffice не создал PDF — имя файла без количества страниц", file=sys.stderr)
+                return None
+            return len(PdfReader(pdfs[0]).pages)
+        except Exception as e:
+            print(f"[generator] подсчёт страниц не удался: {e!r}", file=sys.stderr)
             return None
 
 

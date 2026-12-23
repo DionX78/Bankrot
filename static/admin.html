@@ -78,7 +78,8 @@
   .inner-table input:focus { outline: 1px solid var(--primary); background: #fff; }
   .inner-table tr.duplicate-row { background-color: #fff3cd; } /* Подсветка дублей */
 
-  .block-actions { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; }
+  .block-actions { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; align-items: center; }
+  .step-label { font-weight: 600; font-size: 13px; color: #333; white-space: nowrap; }
   .block-actions button { padding: 8px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; border: none; font-weight: bold; }
   .btn-add { background: #e2e8f0; color: #333; }
   .btn-extract { background: var(--primary); color: #fff; }
@@ -395,14 +396,16 @@
         </div>
         <div class="data-block-body">
           <div class="block-actions" style="margin-bottom:0;">
+            <span class="step-label">Шаг 1.</span>
             <button class="btn-extract" onclick="generateCourtDoc('spisok_kreditorov', this)">📑 Сформировать список кредиторов и должников</button>
           </div>
           <div id="court-info-spisok_kreditorov" style="font-size:13px; line-height:1.55; margin-bottom:15px;">Загрузка…</div>
 
           <div class="block-actions" style="margin-bottom:0;">
+            <span class="step-label">Шаг 2.</span>
             <button class="btn-extract" onclick="generateCourtDoc('opis_imushchestva', this)">🏠 Сформировать опись имущества</button>
           </div>
-                    <div id="court-info-opis_imushchestva" style="margin-top:8px;"></div></div>
+          <div id="court-info-opis_imushchestva" style="font-size:13px; line-height:1.55; margin-top:8px; margin-bottom:15px;"></div></div>
       </div>
 
     </div>
@@ -1170,28 +1173,15 @@
     const issues = courtIssues(courtChecklist || {});
     const errors = issues.filter(i => i.level === "error");
     const warns = issues.filter(i => i.level === "warn" && (!i.doc || i.doc === docType));
-    const infos = issues.filter(i => i.level === "info" && i.doc === docType);
-
-    const baseStyle = "font-size:12.5px; line-height:1.5; padding:10px 12px; border-radius:8px; ";
-    const boxStyle = errors.length
-      ? baseStyle + "border:1px solid #e57373; background:#fdecea;"
-      : warns.length
-        ? baseStyle + "border:1px solid #f0e2a0; background:#fff9d6;"
-        : baseStyle + "border:1px solid #81c784; background:#e8f5e9;";
-
-    let boxHtml = "<div style=\"color:#333;\">" + (COURT_DOC_INFO[docType] || "") + "</div>";
+    // Оформление карточки — единый блок .block-hint, как на вкладке «Документы и данные».
+    let boxHtml = (COURT_DOC_INFO[docType] || "");
     if (errors.length) {
       boxHtml += "<div style=\"color:#8b1a1a; margin-top:4px;\">⛔ Генерация заблокирована — не заполнены обязательные поля:<br>• " + errors.map(i => i.text).join("<br>• ") + "</div>";
     } else if (warns.length) {
       boxHtml += "<div style=\"color:#7a5c00; margin-top:4px;\">🟡 Генерация возможна, но рекомендуется дополнить:<br>• " + warns.map(i => i.text).join("<br>• ") + "</div>";
-    } else {
-      boxHtml += "<div style=\"color:#1b5e20; margin-top:4px;\">✅ Личные данные для генерации заполнены корректно.</div>";
-    }
-    if (infos.length) {
-      boxHtml += "<div style=\"color:#1b5e20; margin-top:4px;\">✔ " + infos.map(i => i.text).join("; ") + "</div>";
     }
 
-    let html = "<div style=\"" + boxStyle + "\">" + boxHtml + "</div>";
+    let html = "<div class=\"block-hint\">" + boxHtml + "</div>";
     // Файл и его протокол — в одном списке <ul>, разметка строки одинаковая.
     // Единственное отличие протокола — цвет шрифта наименования по уровню проблемы.
     if (docs.length) {
@@ -1201,8 +1191,8 @@
           return `<li>
           <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📄 ${fileName}</span>
           <div style="display:flex; gap:5px;">
-            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" class="btn-dl">📥 Скачать</a>
             <button onclick="deleteDoc(${d.id})" class="btn-del">✖</button>
+            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" class="btn-dl">📥 Скачать</a>
           </div>
         </li>`;
         }).join("")
@@ -1219,7 +1209,7 @@
         </li>`;
         }).join("")
         + "</ul>";
-    } else if (!infos.length) {
+    } else {
       html += "<div style=\"color:#999;\">Файл ещё не формировался.</div>";
     }
     info.innerHTML = html;
