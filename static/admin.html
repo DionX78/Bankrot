@@ -87,6 +87,11 @@
 
   .docs-list { list-style: none; padding: 0; margin: 0 0 15px 0; }
   .docs-list li { display: flex; justify-content: space-between; align-items: center; padding: 8px; background: #f8f9fa; border: 1px solid #eee; margin-bottom: 5px; border-radius: 5px; font-size: 13px; }
+  .btn-dl { text-decoration: none; padding: 6px 10px; background: #e2e8f0; color: #333; border-radius: 4px; font-size: 12px; font-weight: bold; }
+  .btn-del { padding: 6px 10px; background: #ffcccc; color: red; border: none; border-radius: 4px; cursor: pointer; }
+  .proto-name-error { color: #b71c1c; }
+  .proto-name-warn { color: #9a6d00; }
+  .proto-name-ok { color: #1b5e20; }
   .docs-list button { background: #ff4d4f; color: white; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; }
 
   /* Хинт-вкладка: какие документы грузить и зачем заполнять блок */
@@ -1098,8 +1103,8 @@
           <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📄 ${fileName}</span>
           <div style="display:flex; gap:5px;">
             <button class="btn-add" style="background:var(--primary); color:#fff; font-weight:bold;" onclick="extractFromDoc(${doc.id}, '${doc.block_type || 'creditors'}', this)">⬆ Загрузить</button>
-            <a href="${API_URL}/api/admin/documents/${doc.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
-            <button onclick="deleteDoc(${doc.id})" style="padding:6px 10px; background:#ffcccc; color:red; border:none; border-radius:4px; cursor:pointer;">✖</button>
+            <a href="${API_URL}/api/admin/documents/${doc.id}/download" target="_blank" class="btn-dl">📥 Скачать</a>
+            <button onclick="deleteDoc(${doc.id})" class="btn-del">✖</button>
           </div>
         `;
         // Пытаемся положить в нужный блок, если block_type нет - в кредиторы
@@ -1187,32 +1192,35 @@
     }
 
     let html = "<div style=\"" + boxStyle + "\">" + boxHtml + "</div>";
+    // Файл и его протокол — в одном списке <ul>, разметка строки одинаковая.
+    // Единственное отличие протокола — цвет шрифта наименования по уровню проблемы.
     if (docs.length) {
-      html += "<ul class=\"docs-list\" style=\"margin-top:8px;\">" + docs.map(d => {
-        const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
-        return `<li>
+      html += "<ul class=\"docs-list\" style=\"margin-top:8px;\">"
+        + docs.map(d => {
+          const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
+          return `<li>
           <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📄 ${fileName}</span>
           <div style="display:flex; gap:5px;">
-            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
-            <button onclick="deleteDoc(${d.id})" style="padding:6px 10px; background:#ffcccc; color:red; border:none; border-radius:4px; cursor:pointer;">✖</button>
+            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" class="btn-dl">📥 Скачать</a>
+            <button onclick="deleteDoc(${d.id})" class="btn-del">✖</button>
           </div>
         </li>`;
-      }).join("") + "</ul>";
+        }).join("")
+        + (protos || []).map(d => {
+          const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
+          const cls = d.doc_title && d.doc_title.includes("(есть ошибки)") ? "proto-name-error"
+                   : d.doc_title && d.doc_title.includes("(есть замечания)") ? "proto-name-warn"
+                   : "proto-name-ok";
+          return `<li>
+          <span class="${cls}" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📋 ${fileName}</span>
+          <div style="display:flex; gap:5px;">
+            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" class="btn-dl">📥 Скачать</a>
+          </div>
+        </li>`;
+        }).join("")
+        + "</ul>";
     } else if (!infos.length) {
       html += "<div style=\"color:#999;\">Файл ещё не формировался.</div>";
-    }
-    // Протоколы формирования: строка цветом по уровню (⛔ красная, 🟡 жёлтая, ✅ зелёная).
-    if (protos && protos.length) {
-      html += protos.map(d => {
-        const fileName = d.doc_title || d.file_path.split('/').pop() || d.file_path.split('\\').pop();
-        const bg = d.doc_title && d.doc_title.includes("(есть ошибки)") ? "#fdecea"
-                 : d.doc_title && d.doc_title.includes("(есть замечания)") ? "#fff9d6"
-                 : "#e8f5e9";
-        return `<li style="background:${bg};">
-          <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📋 ${fileName}</span>
-          <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" style="text-decoration:none; padding:6px 10px; background:#e2e8f0; color:#333; border-radius:4px; font-size:12px; font-weight:bold;">📥 Скачать</a>
-        </li>`;
-      }).join("");
     }
     info.innerHTML = html;
   }
