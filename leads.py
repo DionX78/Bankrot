@@ -177,9 +177,10 @@ def save_lead(vk_id, lead, lawyer_id=1, integration_id=None, path=None, platform
     init_db(path)
     
     name = lead.get("name", "")
-    phone = lead.get("phone", "")
+    phone = _norm_phone(lead.get("phone", ""))
     
-    # Весь словарь лида (включая ответы на вопросы) упаковываем в JSON
+    # Весь словарь лида (включая ответы на вопросы) упаковываем в JSON.
+    # В lead_data телефон оставляем как ввёл клиент — нормализуется только поле phone.
     lead_data_json = json.dumps(lead, ensure_ascii=False)
     
     existing = find_active_client_lead(platform, str(vk_id), phone, path)
@@ -438,6 +439,17 @@ def _digits(s):
     return "".join(ch for ch in (s or "") if ch.isdigit())
 
 
+def _norm_phone(s):
+    """Приводит телефон к единому виду +7XXXXXXXXXX — для записи в БД
+    и для поиска, чтобы «+7 923 ...» и «8923...» не делали разных лидов."""
+    d = _digits(s)
+    if len(d) == 11 and d[0] in "78":
+        return "+7" + d[1:]
+    if len(d) == 10:
+        return "+7" + d
+    return s or ""
+
+
 def create_client_token(lead_id, platform=None, platform_user_id=None, path=None):
     """Создаёт magic-link токен клиента. Возвращает СЫРОЙ токен (один раз);
     в БД хранится только хеш. Ссылка: <домен>/bankrot_client/?token=<raw>."""
@@ -455,8 +467,9 @@ def create_client_token(lead_id, platform=None, platform_user_id=None, path=None
 
 
 def use_client_token(raw_token, path=None):
-    """Валидирует magic-link при входе: срок, существование. Одноразовость:
-    первый успешный вход проставляет used_at, повторное использование ссылки — отказ.
+    """Валидирует magic-link при входе: срок, существование. Ссылка действует
+    весь срок жизни токена: клиент может открыть её повторно (например,
+    с другого устройства). used_at — отметка первого входа.
     Возвращает lead_id или None."""
     if not raw_token:
         return None
@@ -468,10 +481,11 @@ def use_client_token(raw_token, path=None):
         row = con.execute(
             "SELECT * FROM client_tokens WHERE token_hash = ?",
             (_token_hash(raw_token),)).fetchone()
-        if not row or row["expires_at"] < now or row["used_at"] is not None:
+        if not row or row["expires_at"] < now:
             return None
-        con.execute("UPDATE client_tokens SET used_at = ? WHERE id = ?", (now, row["id"]))
-        con.commit()
+        if row["used_at"] is None:
+            con.execute("UPDATE client_tokens SET used_at = ? WHERE id = ?", (now, row["id"]))
+            con.commit()
         return row["lead_id"]
 
 
@@ -530,11 +544,11 @@ def find_active_client_lead(platform=None, platform_user_id=None, phone=None, pa
             if row:
                 return row["id"]
         if phone:
-            want = _digits(phone)
+            want = _norm_phone(phone)
             if want:
                 for row in con.execute(
                         f"SELECT id, phone FROM leads WHERE id IN ({marks}) AND phone IS NOT NULL",
                         ids).fetchall():
-                    if _digits(row["phone"])[-10:] == want[-10:]:
+                    if _norm_phone(row["phone"]) == want:
                         return row["id"]
         return None
