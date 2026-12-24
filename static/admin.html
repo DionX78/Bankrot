@@ -101,7 +101,8 @@
 
   /* Хинт-вкладка: какие документы грузить и зачем заполнять блок */
   .block-hint { background:#fff9d6; border:1px solid #f0e2a0; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#5c5330; margin-bottom:15px; line-height:1.5; }
-  .q-title { background: #f8f9fa; padding: 12px 15px; font-weight: bold; border: 1px solid var(--line); border-radius: 8px; }
+  .q-title { background: #f8f9fa; padding: 12px 15px; font-weight: bold; border: 1px solid var(--line); border-radius: 8px 8px 0 0; border-bottom: none; }
+  .q-body { border: 1px solid var(--line); border-radius: 0 0 8px 8px; background: #fff; padding: 15px; }
   .block-hint b { color:#3d3410; }
 
   /* Обращения клиентов: плашки-аккордеоны с историей переписки */
@@ -437,13 +438,13 @@
 
     <div style="margin-top: 30px;">
       <div class="q-title">Обратиться к юристу</div>
-      <div class="block-hint">Если у вас есть вопросы по работе с сервисом, технические проблемы или нужна юридическая консультация — отправьте обращение через форму ниже. В течение суток юрист свяжется с вами, ответ придёт в личные сообщения ВК.</div>
+      <div class="block-hint">Если у вас есть вопросы по работе с сервисом, технические проблемы или нужна юридическая консультация — отправьте обращение через форму ниже. В течение суток юрист свяжется с вами, ответ придёт в обращения на этой странице.</div>
       <div style="display:flex; flex-direction:column; gap:10px;">
         <select class="status-select" id="q-topic" style="margin-top:0;" onchange="onQTopicChange()">
           <option value="service">Вопрос по работе в сервисе (БЕСПЛАТНО)</option>
           <option value="consult">Юридическая помощь (КОНСУЛЬТАЦИЯ)</option>
         </select>
-        <textarea id="q-text" placeholder="Опишите ваш вопрос — юрист ответит вам в ВК" style="width:100%; max-width:100%; box-sizing:border-box; height:90px; padding:10px; border-radius:8px; border:1px solid var(--line); font-family:inherit; font-size:14px; resize:vertical;"></textarea>
+        <textarea id="q-text" placeholder="Напишите сообщение — юрист ответит вам в пределах суток, за исключением выходных и праздничных дней" style="width:100%; max-width:100%; box-sizing:border-box; height:90px; padding:10px; border-radius:8px; border:1px solid var(--line); font-family:inherit; font-size:14px; resize:vertical;"></textarea>
         <div class="block-actions" style="margin-bottom:6px;">
           <button class="btn-add" onclick="document.getElementById('q-file-input').click()">Прикрепить файл</button>
           <button class="btn-extract" id="q-send-btn" onclick="sendQuestion()">Отправить</button>

@@ -569,6 +569,7 @@ async def lead_question(lead_id: int, request: Request):
         message += f"\n\nОткрыть лид в админке: {link}"
 
     file_path = None
+    mime = None
     if file is not None and getattr(file, "filename", None):
         base_dir = os.path.join("storage", f"lawyer_{lead_info['lawyer_id']}",
                                 "leads", f"lead_{lead_id}")
