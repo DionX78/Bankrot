@@ -519,6 +519,10 @@ def get_client_session(raw_session, path=None):
             return None
         if data.get("role") != "client":
             return None
+        # Продлеваем сессию при каждом использовании: активный клиент не теряет
+        # доступ к кабинету, пока пользуется им (90 дней от последнего визита)
+        con.execute("UPDATE sessions SET ts = ? WHERE user_id = ?", (time.time(), key))
+        con.commit()
         return data.get("lead_id")
 
 
