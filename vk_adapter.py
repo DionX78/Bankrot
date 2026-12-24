@@ -87,7 +87,9 @@ def upload_attachment(vk, file_path, mime=None):
             item = vk.photos.saveMessagesPhoto(photo=up["photo"],
                                                server=up.get("server"),
                                                hash=up.get("hash"))[0]
-            return f"photo{item['owner_id']}_{item['id']}_{item.get('access_key') or ''}"
+            att = f"photo{item['owner_id']}_{item['id']}_{item.get('access_key') or ''}"
+            log("Вложение загружено: %s" % att)
+            return att
 
         fname = os.path.basename(file_path)
         ext = os.path.splitext(fname)[1]
@@ -99,7 +101,9 @@ def upload_attachment(vk, file_path, mime=None):
             up = r.json()
         saved = vk.docs.save(file=up["file"], title=fname)
         doc = (saved or {}).get("doc") or (saved or [{}])[0]
-        return f"doc{doc['owner_id']}_{doc['id']}"
+        att = f"doc{doc['owner_id']}_{doc['id']}"
+        log("Вложение загружено: %s" % att)
+        return att
     except Exception as exc:
         log("Не удалось загрузить вложение в ВК: %s" % exc)
         return None
@@ -126,6 +130,7 @@ def notify_admin_text(vk, text, file_path=None, mime=None):
                 payload["message"] = (payload["message"][:3500]
                                       + f"\n\n(Файл «{os.path.basename(file_path)}» в ВК приложить не удалось — файл сохранён в папке лида на сервере.)")
         vk.messages.send(**payload)
+        log("→ юристу отправлено сообщение, вложение: %s" % (payload.get("attachment") or "нет"))
         return True
     except Exception as exc:
         log("Не удалось отправить сообщение юристу: %s" % exc)
