@@ -75,21 +75,35 @@ def upload_attachment(vk, file_path, mime=None):
         if mime == "image/jpg":  # браузеры иногда шлют «image/jpg» без «e»
             mime = "image/jpeg"
         if mime in VK_IMAGE_MIME_EXT:
-            server = vk.photos.getMessagesUploadServer(peer_id=config.ADMIN_ID)
-            with requests.post(server["upload_url"],
-                               files={"photo": (f"image.{VK_IMAGE_MIME_EXT[mime]}",
-                                                content, mime)},
-                               timeout=60) as r:
-                up = r.json()
-            if not up.get("photo"):
-                log("ВК не принял фото: %s" % str(up)[:300])
-                return None
-            item = vk.photos.saveMessagesPhoto(photo=up["photo"],
-                                               server=up.get("server"),
-                                               hash=up.get("hash"))[0]
-            att = f"photo{item['owner_id']}_{item['id']}_{item.get('access_key') or ''}"
-            log("Вложение загружено: %s" % att)
-            return att
+            try:
+                server = vk.photos.getMessagesUploadServer(peer_id=config.ADMIN_ID)
+                with requests.post(server["upload_url"],
+                                   files={"photo": (f"image.{VK_IMAGE_MIME_EXT[mime]}",
+                                                    content, mime)},
+                                   timeout=60) as r:
+                    try:
+                        up = r.json()
+                    except Exception:
+                        # Пустой/не-JSON ответ ВК (HTTP 429, 405 и т.п.): код и начало
+                        # ответа идут в журнал, дальше пробуем загрузку как документ.
+                        log("вложение: photo-сервер вернул не-JSON (HTTP %s): %s"
+                            % (r.status_code, r.text[:200]))
+                        up = None
+                if up:
+                    if up.get("error"):
+                        log("вложение: фото не принято ВК (error): %s" % str(up["error"])[:300])
+                    elif not up.get("photo"):
+                        log("вложение: фото не принято ВК (photo пусто): %s" % str(up)[:300])
+                    else:
+                        item = vk.photos.saveMessagesPhoto(photo=up["photo"],
+                                                           server=up.get("server"),
+                                                           hash=up.get("hash"))[0]
+                        att = f"photo{item['owner_id']}_{item['id']}_{item.get('access_key') or ''}"
+                        log("вложение: загружено %s" % att)
+                        return att
+                # фото-путь не сработал — ниже попробуем загрузить как документ.
+            except Exception as exc:
+                log("вложение: фото-путь не удался (%s) — пробую как документ" % repr(exc))
 
         fname = os.path.basename(file_path)
         ext = os.path.splitext(fname)[1]
@@ -98,14 +112,22 @@ def upload_attachment(vk, file_path, mime=None):
         with requests.post(server["upload_url"],
                            files={"file": (safe, content, "application/octet-stream")},
                            timeout=60) as r:
-            up = r.json()
+            try:
+                up = r.json()
+            except Exception:
+                log("вложение: doc-сервер вернул не-JSON (HTTP %s): %s"
+                    % (r.status_code, r.text[:200]))
+                return None
+        if not up.get("file"):
+            log("вложение: ВК не вернул file в ответе загрузки: %s" % str(up)[:300])
+            return None
         saved = vk.docs.save(file=up["file"], title=fname)
         doc = (saved or {}).get("doc") or (saved or [{}])[0]
         att = f"doc{doc['owner_id']}_{doc['id']}"
-        log("Вложение загружено: %s" % att)
+        log("вложение: загружено %s" % att)
         return att
     except Exception as exc:
-        log("Не удалось загрузить вложение в ВК: %s" % exc)
+        log("вложение: загрузка не удалась: %s" % repr(exc))
         return None
 
 
@@ -127,8 +149,11 @@ def notify_admin_text(vk, text, file_path=None, mime=None):
             if att:
                 payload["attachment"] = att
             else:
+                log("вложение: приложить не удалось — уйдёт только текст (причина выше)")
                 payload["message"] = (payload["message"][:3500]
                                       + f"\n\n(Файл «{os.path.basename(file_path)}» в ВК приложить не удалось — файл сохранён в папке лида на сервере.)")
+        else:
+            log("вложение: нет (файл не передан в обращении)")
         vk.messages.send(**payload)
         log("→ юристу отправлено сообщение, вложение: %s" % (payload.get("attachment") or "нет"))
         return True
