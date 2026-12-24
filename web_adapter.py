@@ -579,6 +579,12 @@ async def lead_question(lead_id: int, request: Request):
             f.write(await file.read())
         mime = file.content_type
 
+    # Обращение сохраняется в БД с историей переписки — база клиентского портала.
+    file_name = (file.filename
+                 if (file is not None and getattr(file, "filename", None)) else None)
+    thread_id = leads.create_thread(lead_id, topic, text,
+                                    file_path=file_path, file_name=file_name)
+
     try:
         vk = vk_adapter.make_vk()
         sent = vk_adapter.notify_admin_text(vk, message, file_path, mime)
@@ -586,7 +592,13 @@ async def lead_question(lead_id: int, request: Request):
         print(f"Не удалось отправить обращение в ВК: {e}")
         sent = False
 
-    return {"ok": sent}
+    # ok=True всегда: обращение сохранено; sent отражает только доставку в ВК.
+    return {"ok": True, "thread_id": thread_id, "vk_sent": sent}
+
+@app.get("/api/admin/leads/{lead_id}/threads")
+async def get_lead_threads(lead_id: int):
+    """Обращения лида с историей переписки."""
+    return {"threads": leads.get_lead_threads(lead_id)}
 
 @app.get("/api/admin/leads/{lead_id}/documents")
 async def get_lead_documents(lead_id: int, block_type: str = None):

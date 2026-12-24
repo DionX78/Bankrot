@@ -104,6 +104,19 @@
   .q-title { background: #f8f9fa; padding: 12px 15px; font-weight: bold; border: 1px solid var(--line); border-radius: 8px; }
   .block-hint b { color:#3d3410; }
 
+  /* Обращения клиентов: плашки-аккордеоны с историей переписки */
+  .thread-item { border:1px solid var(--line); border-radius:8px; margin-bottom:8px; background:#fff; }
+  .thread-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; cursor:pointer; font-size:13.5px; }
+  .thread-head b { color:var(--dark); }
+  .thread-meta { color:#667; font-size:12px; white-space:nowrap; }
+  .thread-body { display:none; border-top:1px solid var(--line); padding:10px 12px; }
+  .thread-item.open .thread-body { display:block; }
+  .thread-msg { padding:8px 10px; background:#f8f9fa; border:1px solid #eee; border-radius:6px; margin-bottom:6px; font-size:13px; line-height:1.5; white-space:pre-wrap; }
+  .thread-msg.lawyer { background:#eef4ff; border-color:#d3e0f5; }
+  .thread-msg-author { font-size:11.5px; color:#667; margin-bottom:4px; font-weight:bold; }
+  .thread-msg-file { margin-top:6px; font-size:12.5px; }
+  .threads-empty { font-size:13px; color:#8a93a0; padding:4px 2px; }
+
   /* Тема нарратива: карточка с подсказкой и текстовым полем */
   .narr-topic { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; background:#fafbfc; }
   .narr-topic-head { display:flex; align-items:center; gap:8px; margin-bottom:4px; }
@@ -441,7 +454,12 @@
     </div>
 
     <div class="lead-detail-row" style="margin-top: 30px;">
-      <div class="lead-detail-label">Статус лиida</div>
+      <div class="lead-detail-label">Обращения</div>
+      <div id="threads-list"></div>
+    </div>
+
+    <div class="lead-detail-row" style="margin-top: 30px;">
+      <div class="lead-detail-label">Статус лида</div>
       <select class="status-select" id="modal-status" onchange="changeStatus()">
         <option value="new">Новый</option>
         <option value="in_progress">В работе</option>
@@ -620,6 +638,7 @@
     // Загружаем данные блоков и документы
     loadLeadBlocks(lead);
     loadDocuments();
+    loadThreads();
     loadCourtTab();
   }
 
@@ -693,17 +712,68 @@
         return;
       }
       alert(topic === "consult"
-        ? "Обращение отправлено юристу. Оплата консультации пока подключается — юрист свяжется с вами в ВК и согласует стоимость."
-        : "Обращение отправлено юристу — ответ придёт вам в ВК.");
+        ? "Обращение отправлено юристу. Оплата консультации пока подключается — юрист свяжется с вами и согласует стоимость."
+        : "Обращение отправлено юристу — он свяжется с вами.");
       document.getElementById("q-text").value = "";
       document.getElementById("q-file-input").value = "";
       document.getElementById("q-file-name").textContent = "";
+      loadThreads();
     } catch (e) {
       alert("Не удалось отправить обращение");
     } finally {
       btn.textContent = btnLabel;
       btn.disabled = false;
     }
+  }
+
+  // --- ОБРАЩЕНИЯ КЛИЕНТА: список с историей переписки ---
+  function escHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function loadThreads() {
+    const box = document.getElementById("threads-list");
+    if (!box || !activeLeadId) return;
+    box.innerHTML = "";
+    try {
+      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/threads`);
+      if (!res.ok) return;
+      const data = await res.json();
+      renderThreads(data.threads || []);
+    } catch (e) { /* список не критичен */ }
+  }
+
+  function renderThreads(threads) {
+    const box = document.getElementById("threads-list");
+    if (!threads.length) {
+      box.innerHTML = '<div class="threads-empty">Обращений пока нет — форма выше создаст первое.</div>';
+      return;
+    }
+    box.innerHTML = threads.map(threadHtml).join("");
+  }
+
+  function threadHtml(t) {
+    const topic = t.topic === "consult" ? "Консультация" : "Вопрос по сервису";
+    const n = (t.messages || []).length;
+    const msgs = (t.messages || []).map(m => {
+      const author = m.author_role === "lawyer" ? "Юрист" : "Клиент";
+      const file = m.file_name
+        ? `<div class="thread-msg-file">Файл: ${escHtml(m.file_name)}</div>` : "";
+      return `<div class="thread-msg ${escHtml(m.author_role)}">` +
+        `<div class="thread-msg-author">${author} · ${escHtml(m.created_at)}</div>` +
+        `<div>${escHtml(m.text)}</div>${file}</div>`;
+    }).join("");
+    return `<div class="thread-item" id="thread-${t.id}">` +
+      `<div class="thread-head" onclick="toggleThread(${t.id})">` +
+      `<b>Обращение #${t.id} · ${topic}</b>` +
+      `<span class="thread-meta">${escHtml(t.created_at)} · ${n} сообщ.</span>` +
+      `</div><div class="thread-body">${msgs}</div></div>`;
+  }
+
+  function toggleThread(id) {
+    document.getElementById("thread-" + id).classList.toggle("open");
   }
 
   // --- ВКЛАДКИ ---

@@ -90,11 +90,35 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 """
 
+# Обращения клиентов юристу с историей переписки (этап «клиентский сервис»).
+# Отдельный скрипт, чтобы не менять DDL: выполняется сразу после него в init_db.
+DDL_THREADS = """
+CREATE TABLE IF NOT EXISTS threads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL,
+    topic TEXT NOT NULL DEFAULT 'service',
+    status TEXT DEFAULT 'open',
+    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS thread_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL,
+    author_role TEXT NOT NULL,
+    text TEXT,
+    file_path TEXT,
+    file_name TEXT,
+    created_at TEXT DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (thread_id) REFERENCES threads(id)
+);
+"""
+
 
 def init_db(path=None):
     path = path or config.DB_PATH
     with sqlite3.connect(path) as con:
         con.executescript(DDL)
+        con.executescript(DDL_THREADS)
         # Миграция: колонка doc_title добавлена позже, у существующей базы
         # её нет — CREATE TABLE IF NOT EXISTS её не добавит.
         cols = [r[1] for r in con.execute("PRAGMA table_info(documents)")]
@@ -327,3 +351,46 @@ def delete_document_by_id(doc_id):
     with sqlite3.connect(config.DB_PATH) as con:
         con.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
         con.commit()
+
+
+# ================= Обращения клиентов (треды) =================
+
+def create_thread(lead_id, topic, text, file_path=None, file_name=None, author_role="client"):
+    """Создаёт обращение с первым сообщением. Возвращает id обращения."""
+    with sqlite3.connect(config.DB_PATH) as con:
+        cur = con.execute(
+            "INSERT INTO threads (lead_id, topic) VALUES (?, ?)", (lead_id, topic))
+        thread_id = cur.lastrowid
+        con.execute(
+            "INSERT INTO thread_messages (thread_id, author_role, text, file_path, file_name) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (thread_id, author_role, text, file_path, file_name))
+        con.commit()
+        return thread_id
+
+
+def add_thread_message(thread_id, author_role, text, file_path=None, file_name=None):
+    """Добавляет сообщение в существующее обращение."""
+    with sqlite3.connect(config.DB_PATH) as con:
+        con.execute(
+            "INSERT INTO thread_messages (thread_id, author_role, text, file_path, file_name) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (thread_id, author_role, text, file_path, file_name))
+        con.commit()
+
+
+def get_lead_threads(lead_id):
+    """Все обращения лида с полной историей сообщений. Новые обращения сверху."""
+    with sqlite3.connect(config.DB_PATH) as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute(
+            "SELECT * FROM threads WHERE lead_id = ? ORDER BY id DESC", (lead_id,)).fetchall()
+        threads = []
+        for r in rows:
+            msgs = con.execute(
+                "SELECT * FROM thread_messages WHERE thread_id = ? ORDER BY id",
+                (r["id"],)).fetchall()
+            threads.append({"id": r["id"], "topic": r["topic"], "status": r["status"],
+                            "created_at": r["created_at"],
+                            "messages": [dict(m) for m in msgs]})
+        return threads
