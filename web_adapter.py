@@ -548,6 +548,7 @@ async def lead_question(lead_id: int, request: Request):
     form = await request.form()
     topic = (form.get("topic") or "").strip()
     text = (form.get("text") or "").strip()
+    link = (form.get("link") or "").strip()
     file = form.get("file")
 
     if topic not in ("service", "consult"):
@@ -564,6 +565,8 @@ async def lead_question(lead_id: int, request: Request):
                  else "Юридическая помощь — консультация (платная)")
     message = (f"Обращение от лида #{lead_id} ({lead_name})\n"
                f"Тема: {topic_hum}\n\n{text}")
+    if link.startswith("http"):
+        message += f"\n\nОткрыть лид в админке: {link}"
 
     file_path = None
     if file is not None and getattr(file, "filename", None):
@@ -574,10 +577,11 @@ async def lead_question(lead_id: int, request: Request):
         file_path = os.path.join(base_dir, filename)
         with open(file_path, "wb") as f:
             f.write(await file.read())
+        mime = file.content_type
 
     try:
         vk = vk_adapter.make_vk()
-        sent = vk_adapter.notify_admin_text(vk, message, file_path)
+        sent = vk_adapter.notify_admin_text(vk, message, file_path, mime)
     except Exception as e:
         print(f"Не удалось отправить обращение в ВК: {e}")
         sent = False

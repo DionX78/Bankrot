@@ -101,6 +101,7 @@
 
   /* Хинт-вкладка: какие документы грузить и зачем заполнять блок */
   .block-hint { background:#fff9d6; border:1px solid #f0e2a0; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#5c5330; margin-bottom:15px; line-height:1.5; }
+  .q-title { background: #f8f9fa; padding: 12px 15px; font-weight: bold; border: 1px solid var(--line); border-radius: 8px; }
   .block-hint b { color:#3d3410; }
 
   /* Тема нарратива: карточка с подсказкой и текстовым полем */
@@ -421,8 +422,9 @@
 
     </div>
 
-    <div class="lead-detail-row" style="margin-top: 30px;">
-      <div class="lead-detail-label">Обратиться непосредственно к юристу</div>
+    <div style="margin-top: 30px;">
+      <div class="q-title">Обратиться к юристу</div>
+      <div class="block-hint">Если у вас есть вопросы по работе с сервисом, технические проблемы или нужна юридическая консультация — отправьте обращение через форму ниже. В течение суток юрист свяжется с вами, ответ придёт в личные сообщения ВК.</div>
       <div style="display:flex; flex-direction:column; gap:10px;">
         <select class="status-select" id="q-topic" style="margin-top:0;" onchange="onQTopicChange()">
           <option value="service">Вопрос по работе в сервисе (БЕСПЛАТНО)</option>
@@ -562,6 +564,15 @@
         `;
         tbody.appendChild(tr);
       });
+
+      // Deep-link: в адресе есть ?lead=N — открываем эту карточку один раз
+      if (urlLeadId) {
+        const found = data.leads.find(l => l.id === urlLeadId);
+        if (found) {
+          openLeadModal(found);
+          urlLeadId = null;
+        }
+      }
     } catch (e) {
       tbody.innerHTML = "<tr><td colspan='7' style='text-align:center; color:red;'>Ошибка загрузки</td></tr>";
     }
@@ -571,6 +582,11 @@
   let activeLeadId = null;
   let activeBlockType = null; // Для загрузки файлов
   let currentLead = null;     // Храним данные лида
+  // Deep-link из ВК: ссылка вида …/admin?lead=N открывает карточку лида
+  let urlLeadId = null;
+  try {
+    urlLeadId = parseInt(new URLSearchParams(window.location.search).get("lead"), 10) || null;
+  } catch (e) {}
 
   function openLeadModal(lead) {
     activeLeadId = lead.id;
@@ -661,6 +677,7 @@
       const fd = new FormData();
       fd.append("topic", topic);
       fd.append("text", text);
+      fd.append("link", window.location.origin + window.location.pathname + "?lead=" + activeLeadId);
       if (file) fd.append("file", file);
       const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/question`, { method: "POST", body: fd });
       if (!res.ok) {

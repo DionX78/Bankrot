@@ -55,27 +55,60 @@ def send(vk, peer_id, text, keyboard=None):
     vk.messages.send(**payload)
 
 
-def upload_doc(vk, file_path):
-    """Загружает файл в ВК как документ (подходит для любого формата) и
-    возвращает attachment «doc{owner}_{id}». При ошибке — None: текст
-    обращения всё равно уйдёт, юрист увидит подсказку в тексте сообщения."""
+# ВК принимает фото в личку только через messages-сервер фото и
+# сообщения-серверы документов (паттерн проекта zapis-online, там проверен).
+# Wall-серверы (getWallUploadServer) для личных сообщений не подходят —
+# вложение не доходит.
+VK_IMAGE_MIME_EXT = {"image/jpeg": "jpg", "image/png": "png",
+                     "image/gif": "gif", "image/webp": "webp"}
+
+
+def upload_attachment(vk, file_path, mime=None):
+    """Загрузка вложения для лички юристу: фото — photos.getMessagesUploadServer,
+    остальное — docs.getMessagesUploadServer(type=doc, peer_id=...).
+    Имя файла при POST — ASCII (VK upload.php на не-ASCII имени может
+    молча вернуть ответ без поля вложения); красивое имя задаём в save.
+    Возвращает строку-вложение («photo…» / «doc…») или None."""
     try:
-        server = vk.docs.getWallUploadServer(group_id=config.GROUP_ID)
         with open(file_path, "rb") as f:
-            r = requests.post(server["upload_url"], files={"file": f})
-        r.raise_for_status()
-        saved = vk.docs.save(file=r.json()["file"], title=os.path.basename(file_path))
-        doc = saved["doc"]
+            content = f.read()
+        if mime == "image/jpg":  # браузеры иногда шлют «image/jpg» без «e»
+            mime = "image/jpeg"
+        if mime in VK_IMAGE_MIME_EXT:
+            server = vk.photos.getMessagesUploadServer(peer_id=config.ADMIN_ID)
+            with requests.post(server["upload_url"],
+                               files={"photo": (f"image.{VK_IMAGE_MIME_EXT[mime]}",
+                                                content, mime)},
+                               timeout=60) as r:
+                up = r.json()
+            if not up.get("photo"):
+                log("ВК не принял фото: %s" % str(up)[:300])
+                return None
+            item = vk.photos.saveMessagesPhoto(photo=up["photo"],
+                                               server=up.get("server"),
+                                               hash=up.get("hash"))[0]
+            return f"photo{item['owner_id']}_{item['id']}_{item.get('access_key') or ''}"
+
+        fname = os.path.basename(file_path)
+        ext = os.path.splitext(fname)[1]
+        safe = ("file" + ext) if (ext and ext.isascii()) else "file"
+        server = vk.docs.getMessagesUploadServer(type="doc", peer_id=config.ADMIN_ID)
+        with requests.post(server["upload_url"],
+                           files={"file": (safe, content, "application/octet-stream")},
+                           timeout=60) as r:
+            up = r.json()
+        saved = vk.docs.save(file=up["file"], title=fname)
+        doc = (saved or {}).get("doc") or (saved or [{}])[0]
         return f"doc{doc['owner_id']}_{doc['id']}"
     except Exception as exc:
-        log("Не удалось загрузить документ в ВК: %s" % exc)
+        log("Не удалось загрузить вложение в ВК: %s" % exc)
         return None
 
 
-def notify_admin_text(vk, text, file_path=None):
+def notify_admin_text(vk, text, file_path=None, mime=None):
     """Универсальная отправка юристу в ВК из любого процесса (бот, веб-админка):
     лиды, обращения из карточки лида и любые другие уведомления.
-    file_path — необязательное вложение (документ ВК).
+    file_path — необязательное вложение (фото или документ ВК).
     Возвращает True при успехе; исключения не бросает — отправка не критична."""
     if not config.ADMIN_ID:
         return False
@@ -86,7 +119,7 @@ def notify_admin_text(vk, text, file_path=None):
             "random_id": random.getrandbits(31),
         }
         if file_path:
-            att = upload_doc(vk, file_path)
+            att = upload_attachment(vk, file_path, mime)
             if att:
                 payload["attachment"] = att
             else:
