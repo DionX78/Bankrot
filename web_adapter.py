@@ -78,8 +78,9 @@ async def chat_endpoint(request: Request):
                 print(f"Не удалось отправить лид в ВК: {e}")
             if client_link:
                 messages.append({"text":
-                    "Готово! Ваш личный кабинет: " + client_link +
-                    " — там вы сможете следить за документами и общаться с юристом."})
+                    "Готово! Ваш личный кабинет открыт: " +
+                    '<a href="' + client_link + '" target="_blank">открыть личный кабинет</a>' +
+                    "\nТам можно следить за документами и общаться с юристом. Войдите хотя бы раз, после этого доступ сохраняется."})
 
         # Формируем ответ для виджета (передаем и текст, и клавиатуру)
         return {
@@ -756,13 +757,14 @@ async def client_login(data: dict):
 
 @app.get("/api/client/me")
 async def client_me(request: Request):
+    """Полная карточка лида клиента: анкета, блоки данных, статус.
+    Клиент получает только СВОЙ лид — lead_id берётся из сессии."""
     lead_id = require_client_lead(request)
     lead = leads.get_lead_by_id(lead_id)
     if not lead:
         raise HTTPException(status_code=404, detail="Лид не найден")
-    return {"ok": True, "lead": {"id": lead["id"], "name": lead["name"],
-                                 "phone": lead["phone"], "status": lead["status"],
-                                 "created_at": lead["created_at"]}}
+    lead.pop("lead_data_json", None)
+    return {"ok": True, "lead": lead}
 
 
 @app.get("/api/client/documents")
@@ -826,6 +828,21 @@ async def client_question(request: Request):
         print(f"Не удалось отправить обращение в ВК: {e}")
         sent = False
     return {"ok": True, "thread_id": thread_id, "vk_sent": sent}
+
+
+@app.get("/api/client/court_docs/checklist")
+async def client_court_checklist(request: Request):
+    """Чек-лист «Выгрузки для суда» — те же функции, что у юриста,
+    но lead_id берётся из клиентской сессии."""
+    lead_id = require_client_lead(request)
+    return await court_docs_router.court_docs_checklist(lead_id)
+
+
+@app.post("/api/client/court_docs/generate")
+async def client_court_generate(request: Request):
+    """Генерация документа выгрузки из клиентского кабинета."""
+    lead_id = require_client_lead(request)
+    return await court_docs_router.generate_court_doc(lead_id, request)
 
 
 @app.get("/client")

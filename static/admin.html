@@ -105,16 +105,15 @@
   .q-body { border: 1px solid var(--line); border-radius: 0 0 8px 8px; background: #fff; padding: 15px; }
   #threads-list { margin-top: 12px; }
 
-  /* Клиентский режим (magic-link): та же страница без инструментов юриста */
+  /* Клиентский режим (magic-link): карточка та же, что у юриста (1-в-1),
+     скрываются только список лидов, смена статуса и удаление документов */
   body.client-mode #app-screen { display: none; }
-  body.client-mode .tabs, body.client-mode .tab-content { display: none !important; }
   body.client-mode #modal-status { display: none; }
   body.client-mode .modal-close { display: none; }
+  body.client-mode .docs-list .btn-del { display: none; }
   body.client-mode #login-screen .form-group, body.client-mode #login-screen .btn { display: none; }
   #modal-status-text { display: none; }
   body.client-mode #modal-status-text { display: block; }
-  body.client-mode #client-docs-block { display: block; }
-  .client-only { display: none; }
   .client-login-note { display: none; }
   body.client-mode .client-login-note { display: block; }
   .client-gate { display: none; text-align: center; padding: 30px 20px; font-size: 14px; color: #5b6b7c; }
@@ -485,14 +484,6 @@
         <option value="rejected">Отказ</option>
       </select>
       <div class="lead-detail-value" id="modal-status-text"></div>
-    </div>
-
-    <div id="client-docs-block" class="client-only">
-      <div class="q-title">Мои документы</div>
-      <div class="q-body">
-        <ul class="docs-list" id="client-docs-list"></ul>
-        <div class="threads-empty" id="client-docs-empty">Документов пока нет.</div>
-      </div>
     </div>
 
     <div id="client-gate" class="client-gate">
@@ -872,9 +863,26 @@
     await openClientCard();
   }
 
+  // Ссылка на скачивание документа: у клиента — свой защищённый маршрут
+  function docDownloadUrl(docId) {
+    return IS_CLIENT
+      ? `${API_URL}/api/client/documents/${docId}/download`
+      : `${API_URL}/api/admin/documents/${docId}/download`;
+  }
+
+  // Чек-лист «Выгрузки для суда» — тот же набор, но для клиента по его сессии
+  function courtChecklistUrl() {
+    return IS_CLIENT
+      ? `${API_URL}/api/client/court_docs/checklist`
+      : `${API_URL}/api/admin/leads/${activeLeadId}/court_docs/checklist`;
+  }
+
+  function courtChecklistFetch() {
+    return fetch(courtChecklistUrl(), IS_CLIENT ? { headers: clientHeaders() } : undefined);
+  }
+
   async function openClientCard() {
     document.getElementById("login-screen").classList.add("hidden");
-    document.getElementById("lead-modal").classList.add("active");
     try {
       const res = await fetch(`${API_URL}/api/client/me`, { headers: clientHeaders() });
       if (!res.ok) {
@@ -883,36 +891,15 @@
       }
       const data = await res.json();
       const lead = data.lead;
+      // Карточка собирается тем же кодом, что у юриста: анкета, вкладки,
+      // блоки данных, документы, обращения и «Выгрузка для суда»
+      openLeadModal(lead);
       document.getElementById("modal-title").innerText = "Личный кабинет";
-      document.getElementById("modal-name").innerText = lead.name || "—";
-      document.getElementById("modal-phone").innerText = lead.phone || "—";
       document.getElementById("modal-status-text").innerText =
         STATUS_LABELS[lead.status] || lead.status || "—";
-      loadClientDocs();
-      loadThreads();
     } catch (e) {
       showClientGate("Не удалось загрузить данные. Попробуйте ещё раз.");
     }
-  }
-
-  async function loadClientDocs() {
-    const list = document.getElementById("client-docs-list");
-    const empty = document.getElementById("client-docs-empty");
-    list.innerHTML = "";
-    try {
-      const res = await fetch(`${API_URL}/api/client/documents`, { headers: clientHeaders() });
-      if (!res.ok) return;
-      const data = await res.json();
-      empty.style.display = data.documents.length ? "none" : "block";
-      data.documents.forEach(doc => {
-        const fileName = doc.doc_title || doc.file_path.split('/').pop() || doc.file_path.split('\\').pop();
-        const li = document.createElement("li");
-        li.innerHTML =
-          `<span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(fileName)}">${escHtml(fileName)}</span>` +
-          `<div style="display:flex; gap:5px;"><a href="${API_URL}/api/client/documents/${doc.id}/download" target="_blank" class="btn-dl">Скачать</a></div>`;
-        list.appendChild(li);
-      });
-    } catch (e) { /* список не критичен */ }
   }
 
   // --- ВКЛАДКИ ---
@@ -1423,7 +1410,9 @@
 
   async function loadDocuments() {
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/documents`);
+      const res = await fetch(
+        IS_CLIENT ? `${API_URL}/api/client/documents` : `${API_URL}/api/admin/leads/${activeLeadId}/documents`,
+        IS_CLIENT ? { headers: clientHeaders() } : undefined);
       const data = await res.json();
 
       // Очищаем все списки
@@ -1441,7 +1430,7 @@
           <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📄 ${fileName}</span>
           <div style="display:flex; gap:5px;">
             <button class="btn-add" style="background:var(--primary); color:#fff; font-weight:bold;" onclick="extractFromDoc(${doc.id}, '${doc.block_type || 'creditors'}', this)">⬆ Загрузить</button>
-            <a href="${API_URL}/api/admin/documents/${doc.id}/download" target="_blank" class="btn-dl">📥 Скачать</a>
+            <a href="${docDownloadUrl(doc.id)}" target="_blank" class="btn-dl">📥 Скачать</a>
             <button onclick="deleteDoc(${doc.id})" class="btn-del">✖</button>
           </div>
         `;
@@ -1489,7 +1478,7 @@
     // Только загрузка данных для карточек; отдельная плашка сверху больше не используется.
     if (!activeLeadId) return;
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/checklist`);
+      const res = await courtChecklistFetch();
       courtChecklist = await res.json();
     } catch (e) {
       courtChecklist = null;
@@ -1528,7 +1517,7 @@
           <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${fileName}">📄 ${fileName}</span>
           <div style="display:flex; gap:5px;">
             <button onclick="deleteDoc(${d.id})" class="btn-del">✖</button>
-            <a href="${API_URL}/api/admin/documents/${d.id}/download" target="_blank" class="btn-dl">📥 Скачать</a>
+            <a href="${docDownloadUrl(d.id)}" target="_blank" class="btn-dl">📥 Скачать</a>
           </div>
         </li>`;
         }).join("")
@@ -1554,7 +1543,9 @@
   async function loadCourtDocs() {
     if (!activeLeadId) return;
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/documents`);
+      const res = await fetch(
+        IS_CLIENT ? `${API_URL}/api/client/documents` : `${API_URL}/api/admin/leads/${activeLeadId}/documents`,
+        IS_CLIENT ? { headers: clientHeaders() } : undefined);
       const data = await res.json();
       const docs = data.documents || [];
      ["spisok_kreditorov", "opis_imushchestva"].forEach(t =>
@@ -1570,7 +1561,7 @@
     courtDocButtonBusy(btn, true);
     try {
       const chk = courtChecklist ||
-        await (await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/checklist`)).json();
+        await (await courtChecklistFetch()).json();
       if (!chk.complete) {
         alert("Не заполнены обязательные поля:\n\n• " + (chk.missing_human || []).join("\n• ") + "\n\nЗаполните данные лида.");
         loadCourtTab();
@@ -1586,9 +1577,14 @@
         const ok = confirm("Блок «Имущество» пуст.\n\nЕсли имущества и счетов действительно нет — жмите OK, в форме останется пустой бланк.\nЕсли имущество есть — заполните блок 2 на вкладке «Документы и Данные» и сохраните.");
         if (!ok) return;
       }
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/court_docs/generate`, {
+      const genUrl = IS_CLIENT
+        ? `${API_URL}/api/client/court_docs/generate`
+        : `${API_URL}/api/admin/leads/${activeLeadId}/court_docs/generate`;
+      const res = await fetch(genUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: IS_CLIENT
+          ? Object.assign({ "Content-Type": "application/json" }, clientHeaders())
+          : { "Content-Type": "application/json" },
         body: JSON.stringify({ doc_type: docType })
       });
       const data = await res.json();
