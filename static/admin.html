@@ -431,11 +431,11 @@
           <option value="consult">Юридическая помощь (КОНСУЛЬТАЦИЯ)</option>
         </select>
         <textarea id="q-text" placeholder="Опишите ваш вопрос — юрист ответит вам в ВК" style="width:100%; max-width:100%; box-sizing:border-box; height:90px; padding:10px; border-radius:8px; border:1px solid var(--line); font-family:inherit; font-size:14px; resize:vertical;"></textarea>
-        <div class="block-actions" style="margin-bottom:0;">
+        <div class="block-actions" style="margin-bottom:6px;">
           <button class="btn-add" onclick="document.getElementById('q-file-input').click()">Прикрепить файл</button>
-          <span id="q-file-name" style="font-size:13px; color:#666; align-self:center;"></span>
           <button class="btn-extract" id="q-send-btn" onclick="sendQuestion()">Отправить</button>
         </div>
+        <div id="q-file-name" style="font-size:13px; color:#666;"></div>
         <input type="file" id="q-file-input" class="file-input" onchange="onQFileChosen()">
       </div>
     </div>
@@ -672,6 +672,8 @@
       return;
     }
     const btn = document.getElementById("q-send-btn");
+    const btnLabel = btn.textContent;
+    btn.textContent = "Отправка…";
     btn.disabled = true;
     try {
       const fd = new FormData();
@@ -699,6 +701,7 @@
     } catch (e) {
       alert("Не удалось отправить обращение");
     } finally {
+      btn.textContent = btnLabel;
       btn.disabled = false;
     }
   }
