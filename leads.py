@@ -4,9 +4,12 @@
 Обновлено под мультитенантную архитектуру (юристы, лиды, площадки).
 """
 
+import hashlib
 import json
+import secrets
 import sqlite3
 import time
+from datetime import datetime, timedelta
 
 import config
 
@@ -113,12 +116,28 @@ CREATE TABLE IF NOT EXISTS thread_messages (
 );
 """
 
+# Magic-link токены клиентов: в БД хранится только хеш, чтобы утечка базы
+# не раскрывала рабочие ссылки. Повторное прохождение опроса не создаёт дублей.
+DDL_CLIENT_TOKENS = """
+CREATE TABLE IF NOT EXISTS client_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT UNIQUE NOT NULL,
+    lead_id INTEGER NOT NULL,
+    platform TEXT,
+    platform_user_id TEXT,
+    used_at TEXT,
+    expires_at TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+);
+"""
+
 
 def init_db(path=None):
     path = path or config.DB_PATH
     with sqlite3.connect(path) as con:
         con.executescript(DDL)
         con.executescript(DDL_THREADS)
+        con.executescript(DDL_CLIENT_TOKENS)
         # Миграция: колонка doc_title добавлена позже, у существующей базы
         # её нет — CREATE TABLE IF NOT EXISTS её не добавит.
         cols = [r[1] for r in con.execute("PRAGMA table_info(documents)")]
@@ -150,8 +169,10 @@ def load_session(user_id):
         return None
 
 
-def save_lead(vk_id, lead, lawyer_id=1, integration_id=None, path=None):
-    """Сохраняет заявку в новую структуру. Возвращает id записи."""
+def save_lead(vk_id, lead, lawyer_id=1, integration_id=None, path=None, platform=None):
+    """Сохраняет заявку. Если у клиента уже есть активный magic-link (по платформе
+    или телефону), лид не дублируется — обновляется существующий, и старая ссылка
+    продолжает вести в тот же личный кабинет с его заполненными данными."""
     path = path or config.DB_PATH
     init_db(path)
     
@@ -160,6 +181,14 @@ def save_lead(vk_id, lead, lawyer_id=1, integration_id=None, path=None):
     
     # Весь словарь лида (включая ответы на вопросы) упаковываем в JSON
     lead_data_json = json.dumps(lead, ensure_ascii=False)
+    
+    existing = find_active_client_lead(platform, str(vk_id), phone, path)
+    if existing:
+        with sqlite3.connect(path) as con:
+            con.execute(
+                "UPDATE leads SET name = ?, phone = ?, lead_data_json = ? WHERE id = ?",
+                (name, phone, lead_data_json, existing))
+        return existing
     
     with sqlite3.connect(path) as con:
         cur = con.execute(
@@ -394,3 +423,118 @@ def get_lead_threads(lead_id):
                             "created_at": r["created_at"],
                             "messages": [dict(m) for m in msgs]})
         return threads
+
+# ================= Личный кабинет клиента (magic-link) =================
+
+TOKEN_TTL_DAYS = 14
+SESSION_TTL_DAYS = 90
+
+
+def _token_hash(raw_token):
+    return hashlib.sha256(raw_token.encode()).hexdigest()
+
+
+def _digits(s):
+    return "".join(ch for ch in (s or "") if ch.isdigit())
+
+
+def create_client_token(lead_id, platform=None, platform_user_id=None, path=None):
+    """Создаёт magic-link токен клиента. Возвращает СЫРОЙ токен (один раз);
+    в БД хранится только хеш. Ссылка: <домен>/bankrot_client/?token=<raw>."""
+    path = path or config.DB_PATH
+    init_db(path)
+    raw = secrets.token_urlsafe(32)
+    expires = (datetime.now() + timedelta(days=TOKEN_TTL_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(path) as con:
+        con.execute(
+            "INSERT INTO client_tokens (token_hash, lead_id, platform, platform_user_id, expires_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (_token_hash(raw), lead_id, platform, None if platform_user_id is None else str(platform_user_id), expires))
+        con.commit()
+    return raw
+
+
+def use_client_token(raw_token, path=None):
+    """Валидирует magic-link при входе: срок, существование. Одноразовость:
+    первый успешный вход проставляет used_at, повторное использование ссылки — отказ.
+    Возвращает lead_id или None."""
+    if not raw_token:
+        return None
+    path = path or config.DB_PATH
+    init_db(path)
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(path) as con:
+        con.row_factory = sqlite3.Row
+        row = con.execute(
+            "SELECT * FROM client_tokens WHERE token_hash = ?",
+            (_token_hash(raw_token),)).fetchone()
+        if not row or row["expires_at"] < now or row["used_at"] is not None:
+            return None
+        con.execute("UPDATE client_tokens SET used_at = ? WHERE id = ?", (now, row["id"]))
+        con.commit()
+        return row["lead_id"]
+
+
+def create_client_session(lead_id, path=None):
+    """Долгосрочная клиентская сессия после первого входа по magic-link.
+    Возвращает СЫРОЙ токен сессии (хранится в localStorage клиента)."""
+    path = path or config.DB_PATH
+    init_db(path)
+    raw = secrets.token_urlsafe(32)
+    save_session("client:" + _token_hash(raw), {"role": "client", "lead_id": lead_id})
+    return raw
+
+
+def get_client_session(raw_session, path=None):
+    """Проверяет сессию клиента. Возвращает lead_id или None."""
+    if not raw_session:
+        return None
+    path = path or config.DB_PATH
+    init_db(path)
+    key = "client:" + _token_hash(raw_session)
+    with sqlite3.connect(path) as con:
+        con.row_factory = sqlite3.Row
+        row = con.execute("SELECT data, ts FROM sessions WHERE user_id = ?", (key,)).fetchone()
+        if not row:
+            return None
+        if time.time() - float(row["ts"] or 0) > SESSION_TTL_DAYS * 86400:
+            return None
+        try:
+            data = json.loads(row["data"])
+        except Exception:
+            return None
+        if data.get("role") != "client":
+            return None
+        return data.get("lead_id")
+
+
+def find_active_client_lead(platform=None, platform_user_id=None, phone=None, path=None):
+    """Ищет лид клиента с действующим magic-link. Сначала по платформе,
+    затем по совпадению цифр телефона. Возвращает lead_id или None."""
+    path = path or config.DB_PATH
+    init_db(path)
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(path) as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute(
+            "SELECT DISTINCT lead_id FROM client_tokens WHERE expires_at > ?",
+            (now,)).fetchall()
+        if not rows:
+            return None
+        ids = [r["lead_id"] for r in rows]
+        marks = ",".join("?" * len(ids))
+        if platform and platform_user_id:
+            row = con.execute(
+                f"SELECT id FROM leads WHERE id IN ({marks}) AND platform_user_id = ? LIMIT 1",
+                ids + [str(platform_user_id)]).fetchone()
+            if row:
+                return row["id"]
+        if phone:
+            want = _digits(phone)
+            if want:
+                for row in con.execute(
+                        f"SELECT id, phone FROM leads WHERE id IN ({marks}) AND phone IS NOT NULL",
+                        ids).fetchall():
+                    if _digits(row["phone"])[-10:] == want[-10:]:
+                        return row["id"]
+        return None

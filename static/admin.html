@@ -103,6 +103,22 @@
   .block-hint { background:#fff9d6; border:1px solid #f0e2a0; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#5c5330; margin-bottom:15px; line-height:1.5; }
   .q-title { background: #f8f9fa; padding: 12px 15px; font-weight: bold; border: 1px solid var(--line); border-radius: 8px 8px 0 0; border-bottom: none; }
   .q-body { border: 1px solid var(--line); border-radius: 0 0 8px 8px; background: #fff; padding: 15px; }
+  #threads-list { margin-top: 12px; }
+
+  /* Клиентский режим (magic-link): та же страница без инструментов юриста */
+  body.client-mode #app-screen { display: none; }
+  body.client-mode .tabs, body.client-mode .tab-content { display: none !important; }
+  body.client-mode #modal-status { display: none; }
+  body.client-mode .modal-close { display: none; }
+  body.client-mode #login-screen .form-group, body.client-mode #login-screen .btn { display: none; }
+  #modal-status-text { display: none; }
+  body.client-mode #modal-status-text { display: block; }
+  body.client-mode #client-docs-block { display: block; }
+  .client-only { display: none; }
+  .client-login-note { display: none; }
+  body.client-mode .client-login-note { display: block; }
+  .client-gate { display: none; text-align: center; padding: 30px 20px; font-size: 14px; color: #5b6b7c; }
+  .client-gate.active { display: block; }
   .block-hint b { color:#3d3410; }
 
   /* Обращения клиентов: плашки-аккордеоны с историей переписки */
@@ -163,6 +179,7 @@
       <input type="password" id="login-pass" placeholder="Введите пароль">
     </div>
     <button class="btn" onclick="doLogin()">Войти</button>
+    <p class="client-login-note">Откройте личную ссылку из сообщения бота — она откроет ваш личный кабинет.</p>
     <p id="login-error" style="color:red; font-size:14px; margin-top:10px;"></p>
   </div>
 </div>
@@ -467,6 +484,19 @@
         <option value="contract">Договор заключен</option>
         <option value="rejected">Отказ</option>
       </select>
+      <div class="lead-detail-value" id="modal-status-text"></div>
+    </div>
+
+    <div id="client-docs-block" class="client-only">
+      <div class="q-title">Мои документы</div>
+      <div class="q-body">
+        <ul class="docs-list" id="client-docs-list"></ul>
+        <div class="threads-empty" id="client-docs-empty">Документов пока нет.</div>
+      </div>
+    </div>
+
+    <div id="client-gate" class="client-gate">
+      Откройте личную ссылку из сообщения бота — она откроет ваш личный кабинет.
     </div>
 
   </div>
@@ -496,7 +526,16 @@
   let currentLawyerId = localStorage.getItem("admin_lawyer_id");
   let currentFilter = "all"; // текущий фильтр списка лидов
 
-  if (currentLawyerId) {
+  // Клиентский режим: тот же файл открывается по /client (nginx: /bankrot_client/)
+  const IS_CLIENT = /(^|\/)(bankrot_)?client(\/|$)/.test(location.pathname);
+  const STATUS_LABELS = {
+    "new": "Новый", "in_progress": "В работе", "callback": "Перезвонить",
+    "contract": "Договор заключен", "rejected": "Отказ"
+  };
+
+  if (IS_CLIENT) {
+    clientInit();
+  } else if (currentLawyerId) {
     document.getElementById("login-screen").classList.add("hidden");
     document.getElementById("app-screen").classList.remove("hidden");
     document.getElementById("user-name").innerText = localStorage.getItem("admin_user_name") || "Юрист";
@@ -644,6 +683,7 @@
 
   function closeModal(e) {
     if (e && e.target !== e.currentTarget) return;
+    if (IS_CLIENT) return; // личный кабинет клиента не закрывается крестом и кликом по фону
     document.getElementById("lead-modal").classList.remove("active");
   }
 
@@ -700,7 +740,14 @@
       fd.append("text", text);
       fd.append("link", window.location.origin + window.location.pathname + "?lead=" + activeLeadId);
       if (file) fd.append("file", file);
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/question`, { method: "POST", body: fd });
+      const qUrl = IS_CLIENT
+        ? `${API_URL}/api/client/question`
+        : `${API_URL}/api/admin/leads/${activeLeadId}/question`;
+      const res = await fetch(qUrl, {
+        method: "POST",
+        headers: IS_CLIENT ? clientHeaders() : undefined,
+        body: fd
+      });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         alert(data.detail || "Не удалось отправить обращение");
@@ -738,7 +785,10 @@
     if (!box || !activeLeadId) return;
     box.innerHTML = "";
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/threads`);
+      const url = IS_CLIENT
+        ? `${API_URL}/api/client/threads`
+        : `${API_URL}/api/admin/leads/${activeLeadId}/threads`;
+      const res = await fetch(url, IS_CLIENT ? { headers: clientHeaders() } : {});
       if (!res.ok) return;
       const data = await res.json();
       renderThreads(data.threads || []);
@@ -774,6 +824,95 @@
 
   function toggleThread(id) {
     document.getElementById("thread-" + id).classList.toggle("open");
+  }
+
+  // --- КЛИЕНТСКИЙ РЕЖИМ: вход по magic-link, личный кабинет ---
+  function clientHeaders() {
+    return { "X-Session-Token": localStorage.getItem("client_session") || "" };
+  }
+
+  function showClientGate(msg) {
+    localStorage.removeItem("client_session");
+    const g = document.getElementById("client-gate");
+    g.innerText = msg || g.innerText;
+    g.classList.add("active");
+    document.getElementById("login-screen").classList.add("hidden");
+    document.getElementById("lead-modal").classList.add("active");
+  }
+
+  async function clientInit() {
+    document.body.classList.add("client-mode");
+    const params = new URLSearchParams(location.search);
+    const token = params.get("token");
+    let session = localStorage.getItem("client_session");
+    if (!session && token) {
+      try {
+        const res = await fetch(`${API_URL}/api/client/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          session = data.session;
+          localStorage.setItem("client_session", session);
+          params.delete("token");
+          history.replaceState(null, "",
+            location.pathname + (params.toString() ? "?" + params.toString() : ""));
+        } else {
+          showClientGate(data.detail || "Ссылка недействительна или срок её истёк.");
+          return;
+        }
+      } catch (e) {
+        showClientGate("Не удалось выполнить вход. Попробуйте открыть ссылку ещё раз.");
+        return;
+      }
+    }
+    if (!session) return; // экран входа сам покажет подсказку про личную ссылку
+    await openClientCard();
+  }
+
+  async function openClientCard() {
+    document.getElementById("login-screen").classList.add("hidden");
+    document.getElementById("lead-modal").classList.add("active");
+    try {
+      const res = await fetch(`${API_URL}/api/client/me`, { headers: clientHeaders() });
+      if (!res.ok) {
+        showClientGate("Сессия истекла — откройте личную ссылку из сообщения бота.");
+        return;
+      }
+      const data = await res.json();
+      const lead = data.lead;
+      document.getElementById("modal-title").innerText = "Личный кабинет";
+      document.getElementById("modal-name").innerText = lead.name || "—";
+      document.getElementById("modal-phone").innerText = lead.phone || "—";
+      document.getElementById("modal-status-text").innerText =
+        STATUS_LABELS[lead.status] || lead.status || "—";
+      loadClientDocs();
+      loadThreads();
+    } catch (e) {
+      showClientGate("Не удалось загрузить данные. Попробуйте ещё раз.");
+    }
+  }
+
+  async function loadClientDocs() {
+    const list = document.getElementById("client-docs-list");
+    const empty = document.getElementById("client-docs-empty");
+    list.innerHTML = "";
+    try {
+      const res = await fetch(`${API_URL}/api/client/documents`, { headers: clientHeaders() });
+      if (!res.ok) return;
+      const data = await res.json();
+      empty.style.display = data.documents.length ? "none" : "block";
+      data.documents.forEach(doc => {
+        const fileName = doc.doc_title || doc.file_path.split('/').pop() || doc.file_path.split('\\').pop();
+        const li = document.createElement("li");
+        li.innerHTML =
+          `<span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(fileName)}">${escHtml(fileName)}</span>` +
+          `<div style="display:flex; gap:5px;"><a href="${API_URL}/api/client/documents/${doc.id}/download" target="_blank" class="btn-dl">Скачать</a></div>`;
+        list.appendChild(li);
+      });
+    } catch (e) { /* список не критичен */ }
   }
 
   // --- ВКЛАДКИ ---

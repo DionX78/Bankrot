@@ -61,7 +61,14 @@ async def chat_endpoint(request: Request):
         
         # Если собрали лид, отправляем его админу в ВК (пока так)
         if lead:
-            leads.save_lead(user_id, lead)
+            lead_id = leads.save_lead(user_id, lead, platform="web")
+            # Выдаём клиенту magic-link на его личный кабинет
+            client_link = None
+            try:
+                raw = leads.create_client_token(lead_id, "web", user_id)
+                client_link = f"{config.SERVICE_URL}/bankrot_client/?token={raw}"
+            except Exception as e:
+                print(f"Не удалось создать magic-link: {e}")
             # Используем существующую функцию отправки из vk_adapter
             try:
                 vk = vk_adapter.make_vk()
@@ -69,6 +76,10 @@ async def chat_endpoint(request: Request):
                 print(f"Лид с сайта отправлен в ВК: {lead.get('name')}")
             except Exception as e:
                 print(f"Не удалось отправить лид в ВК: {e}")
+            if client_link:
+                messages.append({"text":
+                    "Готово! Ваш личный кабинет: " + client_link +
+                    " — там вы сможете следить за документами и общаться с юристом."})
 
         # Формируем ответ для виджета (передаем и текст, и клавиатуру)
         return {
@@ -719,6 +730,112 @@ def read_index():
     if os.path.exists(file_path):
         return FileResponse(file_path)
     return {"error": "Файл lidhunter-landing.html не найден в папке static"}
+
+# ================= Личный кабинет клиента =================
+
+def require_client_lead(request: Request):
+    """Проверяет клиентскую сессию на КАЖДОМ клиентском эндпоинте.
+    Возвращает lead_id или 401. Клиент никогда не передаёт lead_id в запросе —
+    бэкенд сам знает его лид, поэтому чужие данные не получить."""
+    raw = request.headers.get("X-Session-Token", "")
+    lead_id = leads.get_client_session(raw)
+    if not lead_id:
+        raise HTTPException(status_code=401, detail="Сессия истекла — войдите по личной ссылке")
+    return lead_id
+
+
+@app.post("/api/client/login")
+async def client_login(data: dict):
+    """Вход по magic-link: токен одноразовый, дальше — долгосрочная сессия."""
+    lead_id = leads.use_client_token(data.get("token"))
+    if not lead_id:
+        raise HTTPException(status_code=401, detail="Ссылка недействительна или срок её истёк")
+    session = leads.create_client_session(lead_id)
+    return {"ok": True, "lead_id": lead_id, "session": session}
+
+
+@app.get("/api/client/me")
+async def client_me(request: Request):
+    lead_id = require_client_lead(request)
+    lead = leads.get_lead_by_id(lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Лид не найден")
+    return {"ok": True, "lead": {"id": lead["id"], "name": lead["name"],
+                                 "phone": lead["phone"], "status": lead["status"],
+                                 "created_at": lead["created_at"]}}
+
+
+@app.get("/api/client/documents")
+async def client_documents(request: Request):
+    lead_id = require_client_lead(request)
+    return {"documents": leads.get_documents_by_lead(lead_id)}
+
+
+@app.get("/api/client/documents/{doc_id}/download")
+async def client_download_document(doc_id: int, request: Request):
+    lead_id = require_client_lead(request)
+    doc = leads.get_document_by_id(doc_id)
+    if not doc or doc.get("lead_id") != lead_id:
+        raise HTTPException(status_code=404, detail="Документ не найден в базе")
+    abs_path = os.path.abspath(doc["file_path"])
+    if os.path.exists(abs_path):
+        return FileResponse(abs_path, filename=os.path.basename(abs_path))
+    raise HTTPException(status_code=404, detail="Файл не найден на диске")
+
+
+@app.get("/api/client/threads")
+async def client_threads(request: Request):
+    lead_id = require_client_lead(request)
+    return {"threads": leads.get_lead_threads(lead_id)}
+
+
+@app.post("/api/client/question")
+async def client_question(request: Request):
+    """Новое обращение от клиента в его личном кабинете (тема, текст, файл)."""
+    lead_id = require_client_lead(request)
+    form = await request.form()
+    topic = (form.get("topic") or "").strip()
+    text = (form.get("text") or "").strip()
+    file = form.get("file")
+    if topic not in ("service", "consult"):
+        raise HTTPException(status_code=400, detail="Неверная тема обращения")
+    if not text:
+        raise HTTPException(status_code=400, detail="Опишите ваш вопрос")
+    lead_info = leads.get_lead_by_id(lead_id)
+    message = (f"Новое обращение от клиента из личного кабинета\n"
+               f"Лид: {lead_id} ({lead_info['name']})\n"
+               f"Тема: {'Консультация' if topic == 'consult' else 'Вопрос по сервису'}\n"
+               f"Текст: {text}")
+    file_path = None
+    mime = None
+    if file is not None and getattr(file, "filename", None):
+        base_dir = os.path.join("storage", f"lawyer_{lead_info['lawyer_id']}",
+                                "leads", f"lead_{lead_id}")
+        os.makedirs(base_dir, exist_ok=True)
+        filename = f"{int(time.time())}_{file.filename}"
+        file_path = os.path.join(base_dir, filename)
+        with open(file_path, "wb") as f:
+            f.write(await file.read())
+        mime = file.content_type
+    thread_id = leads.create_thread(lead_id, topic, text,
+                                    file_path=file_path, file_name=file.filename)
+    try:
+        vk = vk_adapter.make_vk()
+        sent = vk_adapter.notify_admin_text(vk, message, file_path, mime)
+    except Exception as e:
+        print(f"Не удалось отправить обращение в ВК: {e}")
+        sent = False
+    return {"ok": True, "thread_id": thread_id, "vk_sent": sent}
+
+
+@app.get("/client")
+@app.get("/client/")
+def read_client():
+    """Личный кабинет клиента — тот же admin.html, режим определяется на фронте."""
+    file_path = os.path.join("static", "admin.html")
+    if os.path.exists(file_path):
+        return FileResponse(file_path)
+    return {"error": "Файл admin.html не найден в папке static"}
 
 @app.get("/admin")
 @app.get("/admin/")

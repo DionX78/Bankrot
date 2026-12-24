@@ -11,6 +11,7 @@ GROUP_ID = 113471774
 GROUP_TOKEN = "vk1.a.IIuMuvquemee0GZS5iAS6--NsheGWSUF56V_VchwAoOEll6KxhyrZGwK8jgCuABhzG09mJRsTKEqb5v7Kj6MXtjnKlPHlOwCWDHKv-AyWr0quYf6TWN-FIge8PGDx68-XV1007j_xWr4oTGRoM_kgoGNaShAPtYsUtmJP5_nA5MuSHl5kTao3PHCHXThQMADb-9siUJNmuyG_ehlsP_-mw"          # токен сообщества: права «Управление сообществом» + «Сообщения»
 ADMIN_ID = 7943152              # ваш личный VK ID
 DB_PATH = "leads.db"
+SERVICE_URL = "https://boroda-bot.ru"   # адрес сервиса для magic-link клиентов
 
 # --- Лицо бота ---
 LAWYER_NAME = "Денис Анатольевич"
