@@ -539,6 +539,51 @@ async def save_lead_custom_data(lead_id: int, request: Request):
     leads.update_lead_data(lead_id, json.dumps(lead_data, ensure_ascii=False))
     return {"ok": True}
 
+@app.post("/api/admin/leads/{lead_id}/question")
+async def lead_question(lead_id: int, request: Request):
+    """Обращение клиента юристу из карточки лида: тема, текст и, при желании,
+    файл уходят юристу в ВК через универсальную vk_adapter.notify_admin_text.
+    Темы: service — вопрос по работе сервиса (бесплатно),
+    consult — юридическая консультация (платная)."""
+    form = await request.form()
+    topic = (form.get("topic") or "").strip()
+    text = (form.get("text") or "").strip()
+    file = form.get("file")
+
+    if topic not in ("service", "consult"):
+        raise HTTPException(status_code=400, detail="Неизвестная тема обращения")
+    if not text:
+        raise HTTPException(status_code=400, detail="Текст обращения не заполнен")
+
+    lead_info = leads.get_lead_by_id(lead_id)
+    if not lead_info:
+        raise HTTPException(status_code=404, detail="Лид не найден")
+
+    lead_name = lead_info.get("name") or (lead_info.get("lead_data") or {}).get("name") or "без имени"
+    topic_hum = ("Вопрос по работе в сервисе (бесплатно)" if topic == "service"
+                 else "Юридическая помощь — консультация (платная)")
+    message = (f"Обращение от лида #{lead_id} ({lead_name})\n"
+               f"Тема: {topic_hum}\n\n{text}")
+
+    file_path = None
+    if file is not None and getattr(file, "filename", None):
+        base_dir = os.path.join("storage", f"lawyer_{lead_info['lawyer_id']}",
+                                "leads", f"lead_{lead_id}")
+        os.makedirs(base_dir, exist_ok=True)
+        filename = f"{int(time.time())}_{file.filename}"
+        file_path = os.path.join(base_dir, filename)
+        with open(file_path, "wb") as f:
+            f.write(await file.read())
+
+    try:
+        vk = vk_adapter.make_vk()
+        sent = vk_adapter.notify_admin_text(vk, message, file_path)
+    except Exception as e:
+        print(f"Не удалось отправить обращение в ВК: {e}")
+        sent = False
+
+    return {"ok": sent}
+
 @app.get("/api/admin/leads/{lead_id}/documents")
 async def get_lead_documents(lead_id: int, block_type: str = None):
     """Возвращает список всех документов, прикрепленных к лиду."""

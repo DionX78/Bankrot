@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import random
 import time
 import traceback
@@ -54,18 +55,53 @@ def send(vk, peer_id, text, keyboard=None):
     vk.messages.send(**payload)
 
 
+def upload_doc(vk, file_path):
+    """Загружает файл в ВК как документ (подходит для любого формата) и
+    возвращает attachment «doc{owner}_{id}». При ошибке — None: текст
+    обращения всё равно уйдёт, юрист увидит подсказку в тексте сообщения."""
+    try:
+        server = vk.docs.getWallUploadServer(group_id=config.GROUP_ID)
+        with open(file_path, "rb") as f:
+            r = requests.post(server["upload_url"], files={"file": f})
+        r.raise_for_status()
+        saved = vk.docs.save(file=r.json()["file"], title=os.path.basename(file_path))
+        doc = saved["doc"]
+        return f"doc{doc['owner_id']}_{doc['id']}"
+    except Exception as exc:
+        log("Не удалось загрузить документ в ВК: %s" % exc)
+        return None
+
+
+def notify_admin_text(vk, text, file_path=None):
+    """Универсальная отправка юристу в ВК из любого процесса (бот, веб-админка):
+    лиды, обращения из карточки лида и любые другие уведомления.
+    file_path — необязательное вложение (документ ВК).
+    Возвращает True при успехе; исключения не бросает — отправка не критична."""
+    if not config.ADMIN_ID:
+        return False
+    try:
+        payload = {
+            "user_id": config.ADMIN_ID,
+            "message": text[:4000],
+            "random_id": random.getrandbits(31),
+        }
+        if file_path:
+            att = upload_doc(vk, file_path)
+            if att:
+                payload["attachment"] = att
+            else:
+                payload["message"] = (payload["message"][:3500]
+                                      + f"\n\n(Файл «{os.path.basename(file_path)}» в ВК приложить не удалось — файл сохранён в папке лида на сервере.)")
+        vk.messages.send(**payload)
+        return True
+    except Exception as exc:
+        log("Не удалось отправить сообщение юристу: %s" % exc)
+        return False
+
+
 def notify_admin(vk, vk_id, lead):
     """Отправляет лид в личку юристу. Не критично, если не получилось: лид уже в базе."""
-    if not config.ADMIN_ID:
-        return
-    try:
-        vk.messages.send(
-            user_id=config.ADMIN_ID,
-            message=leads.format_lead(lead, vk_id),
-            random_id=random.getrandbits(31),
-        )
-    except Exception as exc:
-        log("Не удалось отправить уведомление юристу: %s" % exc)
+    notify_admin_text(vk, leads.format_lead(lead, vk_id))
 
 
 def process_message(vk, obj):

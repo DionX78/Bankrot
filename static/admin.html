@@ -422,7 +422,24 @@
     </div>
 
     <div class="lead-detail-row" style="margin-top: 30px;">
-      <div class="lead-detail-label">Статус лида</div>
+      <div class="lead-detail-label">Обратиться непосредственно к юристу</div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <select class="status-select" id="q-topic" style="margin-top:0;" onchange="onQTopicChange()">
+          <option value="service">Вопрос по работе в сервисе (БЕСПЛАТНО)</option>
+          <option value="consult">Юридическая помощь (КОНСУЛЬТАЦИЯ)</option>
+        </select>
+        <textarea id="q-text" placeholder="Опишите ваш вопрос — юрист ответит вам в ВК" style="width:100%; max-width:100%; box-sizing:border-box; height:90px; padding:10px; border-radius:8px; border:1px solid var(--line); font-family:inherit; font-size:14px; resize:vertical;"></textarea>
+        <div class="block-actions" style="margin-bottom:0;">
+          <button class="btn-add" onclick="document.getElementById('q-file-input').click()">Прикрепить файл</button>
+          <span id="q-file-name" style="font-size:13px; color:#666; align-self:center;"></span>
+          <button class="btn-extract" id="q-send-btn" onclick="sendQuestion()">Отправить</button>
+        </div>
+        <input type="file" id="q-file-input" class="file-input" onchange="onQFileChosen()">
+      </div>
+    </div>
+
+    <div class="lead-detail-row" style="margin-top: 30px;">
+      <div class="lead-detail-label">Статус лиida</div>
       <select class="status-select" id="modal-status" onchange="changeStatus()">
         <option value="new">Новый</option>
         <option value="in_progress">В работе</option>
@@ -613,6 +630,59 @@
       loadLeads(currentFilter);
     } catch (e) {
       alert("Ошибка при смене статуса");
+    }
+  }
+
+  // --- ОБРАЩЕНИЕ К ЮРИСТУ ИЗ КАРТОЧКИ ЛИДА ---
+  function onQTopicChange() {
+    document.getElementById("q-send-btn").textContent =
+      document.getElementById("q-topic").value === "consult" ? "Оплатить консультацию" : "Отправить";
+  }
+  function onQFileChosen() {
+    const f = document.getElementById("q-file-input").files[0];
+    document.getElementById("q-file-name").textContent = f ? f.name : "";
+  }
+  async function sendQuestion() {
+    const topic = document.getElementById("q-topic").value;
+    const text = document.getElementById("q-text").value.trim();
+    if (!text) {
+      alert("Опишите ваш вопрос — без текста отправить нельзя.");
+      return;
+    }
+    const fileInput = document.getElementById("q-file-input");
+    const file = fileInput.files[0];
+    if (file && file.size > 200 * 1024 * 1024) {
+      alert("Файл слишком большой — максимальный размер 200 МБ (ограничение ВК для документов).");
+      return;
+    }
+    const btn = document.getElementById("q-send-btn");
+    btn.disabled = true;
+    try {
+      const fd = new FormData();
+      fd.append("topic", topic);
+      fd.append("text", text);
+      if (file) fd.append("file", file);
+      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/question`, { method: "POST", body: fd });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.detail || "Не удалось отправить обращение");
+        return;
+      }
+      const data = await res.json();
+      if (!data.ok) {
+        alert("Обращение сохранить не удалось — попробуйте ещё раз или напишите юристу напрямую в ВК.");
+        return;
+      }
+      alert(topic === "consult"
+        ? "Обращение отправлено юристу. Оплата консультации пока подключается — юрист свяжется с вами в ВК и согласует стоимость."
+        : "Обращение отправлено юристу — ответ придёт вам в ВК.");
+      document.getElementById("q-text").value = "";
+      document.getElementById("q-file-input").value = "";
+      document.getElementById("q-file-name").textContent = "";
+    } catch (e) {
+      alert("Не удалось отправить обращение");
+    } finally {
+      btn.disabled = false;
     }
   }
 
