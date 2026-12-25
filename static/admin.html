@@ -92,6 +92,7 @@
     padding: 3px 10px; border-radius: 10px; }
   .pay-badge.paid { background: #d9f2e0; color: #1e7a35; }
   .pay-badge.waiting { background: #fff3e0; color: #b3640a; }
+  .pay-badge.none { background: #eceff3; color: #555; }
   .block-actions button { padding: 8px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; border: none; font-weight: bold; }
   .btn-add { background: #e2e8f0; color: #333; }
   .btn-extract { background: var(--primary); color: #fff; }
@@ -862,11 +863,12 @@
         } else {
           payHtml = `<div class="thread-pay"><button class="btn-extract" onclick="openPayModal(${t.id})">Оплатить консультацию</button></div>`;
         }
-      } else if (pay === "waiting") {
-        payHtml = `<div class="thread-pay"><span class="pay-badge waiting">Клиент отметил оплату</span>` +
-          `<button class="btn-add" onclick="confirmThreadPay(${t.id})">Подтвердить оплату</button></div>`;
       } else if (pay === "paid") {
         payHtml = `<div class="pay-badge paid">Оплачено</div>`;
+      } else {
+        payHtml = `<div class="thread-pay"><span class="pay-badge ${pay === "waiting" ? "waiting" : "none"}">` +
+          (pay === "waiting" ? "Клиент отметил оплату" : "Оплата не отмечена") + `</span>` +
+          `<button class="btn-add" onclick="confirmThreadPay(${t.id})">Подтвердить оплату</button></div>`;
       }
     }
     return `<div class="thread-item" id="thread-${t.id}">` +

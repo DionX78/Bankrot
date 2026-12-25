@@ -243,8 +243,8 @@ async def admin_thread_pay_confirm(thread_id: int, request: Request):
     current = thread.get("pay_status") or "none"
     if current == "paid":
         raise HTTPException(status_code=400, detail="Оплата уже подтверждена")
-    if current != "waiting":
-        raise HTTPException(status_code=400, detail="Клиент ещё не отметил оплату")
+    # Подтверждаем и когда клиент нажал «Я оплатил», и когда юрист получил
+    # деньги напрямую (клиент не отметил оплату в кабинете).
     leads.set_thread_pay_status(thread_id, "paid")
     leads.add_thread_message(thread_id, "lawyer",
                              "Оплата консультации подтверждена. Приступаю к вашему вопросу.")
@@ -949,8 +949,10 @@ async def client_question(request: Request):
         with open(file_path, "wb") as f:
             f.write(await file.read())
         mime = file.content_type
+    file_name = (file.filename
+                 if (file is not None and getattr(file, "filename", None)) else None)
     thread_id = leads.create_thread(lead_id, topic, text,
-                                    file_path=file_path, file_name=file.filename)
+                                    file_path=file_path, file_name=file_name)
     try:
         vk = vk_adapter.make_vk()
         sent = vk_adapter.notify_admin_text(vk, message, file_path, mime)
