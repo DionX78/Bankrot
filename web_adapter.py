@@ -997,6 +997,19 @@ async def client_delete_document(doc_id: int, request: Request):
     return await delete_document(doc_id)
 
 
+@app.get("/api/client/pay_info")
+async def client_pay_info(request: Request, thread_id: int = None):
+    """Страховочный маршрут: реквизиты без привязки к обращению.
+    Если передан thread_id — добавляется комментарий «Лид N-M»."""
+    lead_id = require_client_lead(request)
+    info = getattr(config, "PAYMENT_INFO", "Реквизиты уточнит юрист.")
+    if thread_id:
+        thread = leads.get_thread_by_id(thread_id)
+        if thread and thread["lead_id"] == lead_id:
+            info += f"\nВ комментарии к переводу укажите: Лид {lead_id}-{thread_id}"
+    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500), "info": info}
+
+
 @app.get("/api/client/threads/{thread_id}/pay_info")
 async def client_thread_pay_info(thread_id: int, request: Request):
     """Реквизиты оплаты консультации для конкретного обращения.
