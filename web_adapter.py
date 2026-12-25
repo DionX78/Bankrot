@@ -127,8 +127,43 @@ async def admin_login(data: LoginData):
 
 @app.get("/api/admin/leads")
 async def get_admin_leads(lawyer_id: int, status: str = "all"):
-    leads_data = leads.get_leads_by_lawyer(lawyer_id, status)
-    return {"leads": leads_data}
+    """Список лидов юриста. status: all | new | in_progress | callback |
+    contract | rejected | unanswered (есть неотвеченные сообщения клиентов).
+    В каждом лиде unread — число неотвеченных сообщений клиента."""
+    if status == "unanswered":
+        rows = leads.get_leads_by_lawyer(lawyer_id)
+    else:
+        rows = leads.get_leads_by_lawyer(lawyer_id, status)
+    unread_map = leads.get_unanswered_map()
+    if status == "unanswered":
+        rows = [r for r in rows if unread_map.get(r["id"], 0) > 0]
+    for r in rows:
+        r["unread"] = unread_map.get(r["id"], 0)
+    return {"leads": rows}
+
+
+@app.post("/api/admin/threads/{thread_id}/reply")
+async def thread_reply(thread_id: int, request: Request):
+    """Ответ юриста в треде: сохраняется как сообщение юриста, а для
+    ВК-лидов сразу уходит клиенту сообщением от бота. Воронку не трогает."""
+    data = await request.json()
+    text = (data.get("text") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Пустой ответ")
+    thread = leads.get_thread_by_id(thread_id)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Обращение не найдено")
+    leads.add_thread_message(thread_id, "lawyer", text)
+    lead = leads.get_lead_by_id(thread["lead_id"])
+    sent = False
+    if lead and str(lead.get("platform_user_id") or "").isdigit():
+        try:
+            vk = vk_adapter.make_vk()
+            vk_adapter.send(vk, int(lead["platform_user_id"]), "Ответ юриста:\n" + text)
+            sent = True
+        except Exception as e:
+            print(f"Не удалось отправить ответ клиенту в ВК: {e}")
+    return {"ok": True, "vk_sent": sent}
 
 @app.post("/api/admin/leads/{lead_id}/status")
 async def set_lead_status(lead_id: int, request: Request):

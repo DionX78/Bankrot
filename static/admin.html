@@ -132,6 +132,9 @@
   .thread-msg-file { margin-top:6px; font-size:12.5px; }
   .threads-empty { font-size:13px; color:#8a93a0; padding:4px 2px; }
   #threads-list { margin-top: 12px; }
+  .unread-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #e8631a; color: #fff; font-size: 12px; font-weight: bold; }
+  .thread-reply { display: flex; gap: 5px; margin-top: 10px; align-items: flex-end; }
+  .thread-reply textarea { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-family: inherit; font-size: 13px; resize: vertical; }
 
   /* Тема нарратива: карточка с подсказкой и текстовым полем */
   .narr-topic { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; background:#fafbfc; }
@@ -199,6 +202,7 @@
       <button class="filter-btn" onclick="loadLeads('in_progress', this)">В работе</button>
       <button class="filter-btn" onclick="loadLeads('contract', this)">Договор</button>
       <button class="filter-btn" onclick="loadLeads('rejected', this)">Отказы</button>
+      <button class="filter-btn" onclick="loadLeads('unanswered', this)">Неотвеченные</button>
     </div>
 
     <div class="table-box">
@@ -606,7 +610,7 @@
           <td><b>${lead.name || '—'}</b></td>
           <td>${lead.phone || '—'}</td>
           <td>${route}</td>
-          <td><span class="badge ${badgeClass}">${statusText}</span></td>
+          <td><span class="badge ${badgeClass}">${statusText}</span>${lead.unread ? ` <span class="unread-badge" title="Неотвеченных сообщений: ${lead.unread}">${lead.unread}</span>` : ""}</td>
           <td><button class="filter-btn" onclick='openLeadModal(${JSON.stringify(lead).replace(/'/g, "&#39;")})'>Открыть</button></td>
         `;
         tbody.appendChild(tr);
@@ -805,11 +809,48 @@
         `<div class="thread-msg-author">${author} · ${escHtml(m.created_at)}</div>` +
         `<div>${escHtml(m.text)}</div>${file}</div>`;
     }).join("");
+    const replyBox = IS_CLIENT ? "" :
+      `<div class="thread-reply">` +
+      `<textarea id="reply-text-${t.id}" rows="2" placeholder="Ответ клиенту..."></textarea>` +
+      `<button class="btn-add" onclick="sendThreadReply(${t.id})">Ответить</button>` +
+      `</div>`;
     return `<div class="thread-item" id="thread-${t.id}">` +
       `<div class="thread-head" onclick="toggleThread(${t.id})">` +
       `<b>Обращение #${t.id} · ${topic}</b>` +
       `<span class="thread-meta">${escHtml(t.created_at)} · ${n} сообщ.</span>` +
-      `</div><div class="thread-body">${msgs}</div></div>`;
+      `</div><div class="thread-body">${msgs}${replyBox}</div></div>`;
+  }
+
+  async function sendThreadReply(threadId) {
+    const ta = document.getElementById("reply-text-" + threadId);
+    const text = (ta.value || "").trim();
+    if (!text) { alert("Введите текст ответа"); return; }
+    const btn = document.querySelector(`#thread-${threadId} .thread-reply .btn-add`);
+    const label = btn.textContent;
+    btn.textContent = "Отправка…";
+    btn.disabled = true;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/threads/${threadId}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text })
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.detail || "Не удалось отправить ответ");
+        return;
+      }
+      ta.value = "";
+      await loadThreads();
+      const el = document.getElementById("thread-" + threadId);
+      if (el) el.classList.add("open");
+      loadLeads(currentFilter); // обновить счётчик неотвеченных в списке
+    } catch (e) {
+      alert("Ошибка отправки: " + e.message);
+    } finally {
+      btn.textContent = label;
+      btn.disabled = false;
+    }
   }
 
   function toggleThread(id) {

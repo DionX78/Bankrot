@@ -200,14 +200,57 @@ def save_lead(vk_id, lead, lawyer_id=1, integration_id=None, path=None, platform
         return cur.lastrowid
 
 
-def get_leads_by_lawyer(lawyer_id, path=None):
-    """Возвращает все заявки конкретного юриста (свежие сверху)."""
+def get_leads_by_lawyer(lawyer_id, status="all", path=None):
+    """Заявки юриста (свежие сверху). status: 'all' или один из статусов.
+    В каждом лиде lead_data — распарсенный словарь анкеты."""
     path = path or config.DB_PATH
     init_db(path)
     with sqlite3.connect(path) as con:
         con.row_factory = sqlite3.Row
-        rows = con.execute("SELECT * FROM leads WHERE lawyer_id = ? ORDER BY id DESC", (lawyer_id,)).fetchall()
-        return [dict(r) for r in rows]
+        if status and status != "all":
+            rows = con.execute(
+                "SELECT * FROM leads WHERE lawyer_id = ? AND status = ? ORDER BY id DESC",
+                (lawyer_id, status)).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT * FROM leads WHERE lawyer_id = ? ORDER BY id DESC",
+                (lawyer_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["lead_data"] = json.loads(d.pop("lead_data_json") or "{}")
+        except Exception:
+            d["lead_data"] = {}
+        out.append(d)
+    return out
+
+
+def get_unanswered_map(path=None):
+    """Сколько неотвеченных клиентских сообщений у каждого лида:
+    в открытых тредах считаются сообщения клиента после последнего
+    сообщения юриста. Возвращает {lead_id: количество}."""
+    path = path or config.DB_PATH
+    init_db(path)
+    with sqlite3.connect(path) as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute(
+            "SELECT t.lead_id AS lead_id, COUNT(*) AS cnt "
+            "FROM thread_messages m "
+            "JOIN threads t ON t.id = m.thread_id "
+            "WHERE m.author_role = 'client' AND t.status = 'open' "
+            "AND NOT EXISTS (SELECT 1 FROM thread_messages r "
+            "WHERE r.thread_id = t.id AND r.author_role = 'lawyer' AND r.id > m.id) "
+            "GROUP BY t.lead_id").fetchall()
+        return {r["lead_id"]: r["cnt"] for r in rows}
+
+
+def get_thread_by_id(thread_id):
+    """Тред по id — нужен для ответа юриста (lead_id треда)."""
+    with sqlite3.connect(config.DB_PATH) as con:
+        con.row_factory = sqlite3.Row
+        row = con.execute("SELECT * FROM threads WHERE id = ?", (thread_id,)).fetchone()
+        return dict(row) if row else None
 
 
 def format_lead(lead, vk_id):
@@ -276,65 +319,12 @@ def get_lawyer_by_email(email):
         con.row_factory = sqlite3.Row
         return con.execute("SELECT * FROM lawyers WHERE email = ?", (email,)).fetchone()
 
-def get_leads_by_lawyer(lawyer_id, status_filter=None):
-    with sqlite3.connect(config.DB_PATH) as con:
-        con.row_factory = sqlite3.Row
-        query = "SELECT * FROM leads WHERE lawyer_id = ?"
-        params = [lawyer_id]
-        if status_filter and status_filter != "all":
-            query += " AND status = ?"
-            params.append(status_filter)
-        query += " ORDER BY id DESC"
-        
-        rows = con.execute(query, params).fetchall()
-        result = []
-        for row in rows:
-            r = dict(row)
-            try:
-                r["lead_data"] = json.loads(r["lead_data_json"])
-            except:
-                r["lead_data"] = {}
-            result.append(r)
-        return result
-
 def update_lead_status(lead_id, new_status):
     with sqlite3.connect(config.DB_PATH) as con:
         con.execute("UPDATE leads SET status = ? WHERE id = ?", (new_status, lead_id))
         con.commit()
 
 # --- ФУНКЦИИ ДЛЯ ЛИЧНОГО КАБИНЕТА ---
-
-def get_lawyer_by_email(email):
-    with sqlite3.connect(config.DB_PATH) as con:
-        con.row_factory = sqlite3.Row
-        return con.execute("SELECT * FROM lawyers WHERE email = ?", (email,)).fetchone()
-
-def get_leads_by_lawyer(lawyer_id, status_filter=None):
-    with sqlite3.connect(config.DB_PATH) as con:
-        con.row_factory = sqlite3.Row
-        query = "SELECT * FROM leads WHERE lawyer_id = ?"
-        params = [lawyer_id]
-        if status_filter and status_filter != "all":
-            query += " AND status = ?"
-            params.append(status_filter)
-        query += " ORDER BY id DESC"
-        
-        rows = con.execute(query, params).fetchall()
-        # Распаковываем JSON с данными лида для удобства фронтенда
-        result = []
-        for row in rows:
-            r = dict(row)
-            try:
-                r["lead_data"] = json.loads(r["lead_data_json"])
-            except:
-                r["lead_data"] = {}
-            result.append(r)
-        return result
-
-def update_lead_status(lead_id, new_status):
-    with sqlite3.connect(config.DB_PATH) as con:
-        con.execute("UPDATE leads SET status = ? WHERE id = ?", (new_status, lead_id))
-        con.commit()
 
 def save_document(lead_id, doc_type, file_path, block_type=None, doc_title=None):
     with sqlite3.connect(config.DB_PATH) as con:
