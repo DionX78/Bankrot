@@ -530,6 +530,7 @@
     <div id="pay-sum" style="font-size:20px; font-weight:700; color:var(--dark); margin-bottom:10px;"></div>
     <div id="pay-scope" class="block-hint" style="margin-bottom:12px;">Консультация включает 1 час расчётного времени. Если работы требуется больше — время и стоимость оговариваются отдельно.</div>
     <div id="pay-info" style="white-space:pre-wrap; line-height:1.5;"></div>
+    <div id="pay-comment" style="margin-top:8px;"></div>
     <div class="block-actions" style="margin-top:15px;">
       <button class="btn-extract" id="pay-confirm-btn" onclick="clientPay()">Я оплатил</button>
     </div>
@@ -945,6 +946,8 @@
       const data = await res.json();
       document.getElementById("pay-sum").textContent = "Консультация — " + (data.sum || 1500) + " руб.";
       document.getElementById("pay-info").textContent = data.info || "Реквизиты уточнит юрист.";
+      document.getElementById("pay-comment").innerHTML =
+        data.comment ? `В комментарии к переводу укажите: <b>${escHtml(data.comment)}</b>` : "";
     } catch (e) {
       document.getElementById("pay-sum").textContent = "Консультация";
       document.getElementById("pay-info").textContent = "Не удалось загрузить реквизиты — попробуйте позже.";

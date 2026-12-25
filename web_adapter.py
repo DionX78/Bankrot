@@ -1003,11 +1003,12 @@ async def client_pay_info(request: Request, thread_id: int = None):
     Если передан thread_id — добавляется комментарий «Лид N-M»."""
     lead_id = require_client_lead(request)
     info = getattr(config, "PAYMENT_INFO", "Реквизиты уточнит юрист.")
+    comment = None
     if thread_id:
         thread = leads.get_thread_by_id(thread_id)
         if thread and thread["lead_id"] == lead_id:
-            info += f"\nВ комментарии к переводу укажите: Лид {lead_id}-{thread_id}"
-    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500), "info": info}
+            comment = f"Лид {lead_id}-{thread_id}"
+    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500), "info": info, "comment": comment}
 
 
 @app.get("/api/client/threads/{thread_id}/pay_info")
@@ -1020,8 +1021,8 @@ async def client_thread_pay_info(thread_id: int, request: Request):
     if not thread or thread["lead_id"] != lead_id:
         raise HTTPException(status_code=404, detail="Обращение не найдено")
     info = getattr(config, "PAYMENT_INFO", "Реквизиты уточнит юрист.")
-    info += f"\nВ комментарии к переводу укажите: Лид {lead_id}-{thread_id}"
-    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500), "info": info}
+    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500), "info": info,
+            "comment": f"Лид {lead_id}-{thread_id}"}
 
 
 @app.post("/api/client/threads/{thread_id}/pay")
