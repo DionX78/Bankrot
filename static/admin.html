@@ -84,6 +84,14 @@
   .link-more:hover { text-decoration: underline; }
   .modal-overlay.promo-overlay { justify-content: center; align-items: center; }
   .modal-content.promo-content { max-width: 720px; height: auto; max-height: 85%; }
+  .pay-close { position: absolute; top: 10px; right: 14px; font-size: 26px; line-height: 1;
+    background: none; border: none; color: #666; cursor: pointer; }
+  .pay-close:hover { color: var(--dark); }
+  .thread-pay { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  .pay-badge { display: inline-block; font-size: 12px; font-weight: 600;
+    padding: 3px 10px; border-radius: 10px; }
+  .pay-badge.paid { background: #d9f2e0; color: #1e7a35; }
+  .pay-badge.waiting { background: #fff3e0; color: #b3640a; }
   .block-actions button { padding: 8px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; border: none; font-weight: bold; }
   .btn-add { background: #e2e8f0; color: #333; }
   .btn-extract { background: var(--primary); color: #fff; }
@@ -513,6 +521,19 @@
     </div>
   </div>
 </div>
+<!-- МОДАЛЬНОЕ ОКНО: ОПЛАТА КОНСУЛЬТАЦИИ (СБП) -->
+<div id="pay-modal" class="modal-overlay promo-overlay" onclick="closePayModal()">
+  <div class="modal-content promo-content" style="position:relative;" onclick="event.stopPropagation()">
+    <button class="pay-close" onclick="closePayModal()">&times;</button>
+    <h2 style="margin-top:0; color:var(--dark);">Оплата консультации</h2>
+    <div id="pay-sum" style="font-size:20px; font-weight:700; color:var(--dark); margin-bottom:10px;"></div>
+    <div id="pay-info" style="white-space:pre-wrap; line-height:1.5;"></div>
+    <div class="block-actions" style="margin-top:15px;">
+      <button class="btn-extract" id="pay-confirm-btn" onclick="clientPay()">Я оплатил</button>
+    </div>
+    <div id="pay-note" style="font-size:13px; color:#666; margin-top:8px;">После перевода нажмите «Я оплатил» — юрист подтвердит получение и приступит к вашему вопросу.</div>
+  </div>
+</div>
 
 <script>
     // ВАЖНО: обращаемся через наш Nginx-префикс
@@ -769,7 +790,7 @@
         return;
       }
       alert(topic === "consult"
-        ? "Обращение отправлено юристу. Оплата консультации пока подключается — юрист свяжется с вами и согласует стоимость."
+        ? "Обращение отправлено. Консультация платная — в обращении ниже есть кнопка «Оплатить консультацию»."
         : "Обращение отправлено юристу — он свяжется с вами.");
       document.getElementById("q-text").value = "";
       document.getElementById("q-file-input").value = "";
@@ -830,11 +851,29 @@
       `<textarea id="reply-text-${t.id}" rows="2" placeholder="Ответ клиенту..."></textarea>` +
       `<button class="btn-add" onclick="sendThreadReply(${t.id})">Ответить</button>` +
       `</div>`;
+    let payHtml = "";
+    if (t.topic === "consult") {
+      const pay = t.pay_status || "none";
+      if (IS_CLIENT) {
+        if (pay === "paid") {
+          payHtml = `<div class="pay-badge paid">Консультация оплачена</div>`;
+        } else if (pay === "waiting") {
+          payHtml = `<div class="pay-badge waiting">Ожидает подтверждения юриста</div>`;
+        } else {
+          payHtml = `<div class="thread-pay"><button class="btn-extract" onclick="openPayModal(${t.id})">Оплатить консультацию</button></div>`;
+        }
+      } else if (pay === "waiting") {
+        payHtml = `<div class="thread-pay"><span class="pay-badge waiting">Клиент отметил оплату</span>` +
+          `<button class="btn-add" onclick="confirmThreadPay(${t.id})">Подтвердить оплату</button></div>`;
+      } else if (pay === "paid") {
+        payHtml = `<div class="pay-badge paid">Оплачено</div>`;
+      }
+    }
     return `<div class="thread-item" id="thread-${t.id}">` +
       `<div class="thread-head" onclick="toggleThread(${t.id})">` +
       `<b>Обращение #${t.id} · ${topic}</b>` +
       `<span class="thread-meta">${escHtml(t.created_at)} · ${n} сообщ.</span>` +
-      `</div><div class="thread-body">${msgs}${replyBox}</div></div>`;
+      `</div><div class="thread-body">${msgs}${payHtml}${replyBox}</div></div>`;
   }
 
   async function sendThreadReply(threadId) {
@@ -871,6 +910,78 @@
 
   function toggleThread(id) {
     document.getElementById("thread-" + id).classList.toggle("open");
+  }
+
+  async function confirmThreadPay(threadId) {
+    if (!confirm("Подтвердить оплату консультации? Клиенту уйдёт уведомление.")) return;
+    const btn = document.querySelector(`#thread-${threadId} .thread-pay .btn-add`);
+    const label = btn ? btn.textContent : "";
+    if (btn) { btn.textContent = "Подтверждаю…"; btn.disabled = true; }
+    try {
+      const res = await fetch(`${API_URL}/api/admin/threads/${threadId}/pay_confirm`, { method: "POST" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.detail || "Не удалось подтвердить оплату");
+        return;
+      }
+      await loadThreads();
+      const el = document.getElementById("thread-" + threadId);
+      if (el) el.classList.add("open");
+    } catch (e) {
+      alert("Ошибка: " + e.message);
+    } finally {
+      if (btn) { btn.textContent = label; btn.disabled = false; }
+    }
+  }
+
+  let payThreadId = null;
+
+  async function openPayModal(threadId) {
+    payThreadId = threadId;
+    document.getElementById("pay-sum").textContent = "Загрузка реквизитов…";
+    document.getElementById("pay-info").textContent = "";
+    document.getElementById("pay-modal").classList.add("active");
+    try {
+      const res = await fetch(`${API_URL}/api/client/pay_info`, { headers: clientHeaders() });
+      const data = await res.json();
+      document.getElementById("pay-sum").textContent = "Консультация — " + (data.sum || 1500) + " руб.";
+      document.getElementById("pay-info").textContent = data.info || "Реквизиты уточнит юрист.";
+    } catch (e) {
+      document.getElementById("pay-sum").textContent = "Консультация";
+      document.getElementById("pay-info").textContent = "Не удалось загрузить реквизиты — попробуйте позже.";
+    }
+  }
+
+  function closePayModal() {
+    document.getElementById("pay-modal").classList.remove("active");
+    payThreadId = null;
+  }
+
+  async function clientPay() {
+    if (!payThreadId) return;
+    const btn = document.getElementById("pay-confirm-btn");
+    btn.textContent = "Отправка…";
+    btn.disabled = true;
+    try {
+      const res = await fetch(`${API_URL}/api/client/threads/${payThreadId}/pay`, {
+        method: "POST", headers: clientHeaders()
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.detail || "Не удалось отметить оплату");
+        return;
+      }
+      closePayModal();
+      await loadThreads();
+      const el = document.getElementById("thread-" + payThreadId);
+      if (el) el.classList.add("open");
+      payThreadId = null;
+    } catch (e) {
+      alert("Ошибка: " + e.message);
+    } finally {
+      btn.textContent = "Я оплатил";
+      btn.disabled = false;
+    }
   }
 
   // --- КЛИЕНТСКИЙ РЕЖИМ: вход по magic-link, личный кабинет ---

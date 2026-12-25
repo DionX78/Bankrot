@@ -69,7 +69,7 @@ async def admin_auth_middleware(request, call_next):
                     return JSONResponse(status_code=404, content={"detail": "Лид не найден"})
                 if not sess.get("is_admin") and lead.get("lawyer_id") != sess.get("lawyer_id"):
                     return JSONResponse(status_code=403, content={"detail": "Нет доступа к этому лиду"})
-            m = re.match(r"^/api/admin/threads/(\d+)/reply$", path)
+            m = re.match(r"^/api/admin/threads/(\d+)(?:/|$)", path)
             if m:
                 thread = leads.get_thread_by_id(int(m.group(1)))
                 if thread:
@@ -230,6 +230,34 @@ async def thread_reply(thread_id: int, request: Request):
         except Exception as e:
             print(f"Не удалось отправить ответ клиенту в ВК: {e}")
     return {"ok": True, "vk_sent": sent}
+
+@app.post("/api/admin/threads/{thread_id}/pay_confirm")
+async def admin_thread_pay_confirm(thread_id: int, request: Request):
+    """Юрист подтверждает оплату консультации: тред становится paid,
+    клиенту в тред и в ВК уходит подтверждение."""
+    thread = leads.get_thread_by_id(thread_id)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Обращение не найдено")
+    if thread["topic"] != "consult":
+        raise HTTPException(status_code=400, detail="Оплата относится только к консультации")
+    current = thread.get("pay_status") or "none"
+    if current == "paid":
+        raise HTTPException(status_code=400, detail="Оплата уже подтверждена")
+    if current != "waiting":
+        raise HTTPException(status_code=400, detail="Клиент ещё не отметил оплату")
+    leads.set_thread_pay_status(thread_id, "paid")
+    leads.add_thread_message(thread_id, "lawyer",
+                             "Оплата консультации подтверждена. Приступаю к вашему вопросу.")
+    lead = leads.get_lead_by_id(thread["lead_id"])
+    if lead and str(lead.get("platform_user_id") or "").isdigit():
+        try:
+            vk = vk_adapter.make_vk()
+            vk_adapter.send(vk, int(lead["platform_user_id"]),
+                            "Оплата консультации подтверждена. Юрист приступил к вашему вопросу — "
+                            "ответ будет в вашем личном кабинете и в этом диалоге.")
+        except Exception as e:
+            print(f"Не удалось уведомить клиента об оплате: {e}")
+    return {"ok": True, "pay_status": "paid"}
 
 @app.post("/api/admin/leads/{lead_id}/status")
 async def set_lead_status(lead_id: int, request: Request):
@@ -965,6 +993,43 @@ async def client_delete_document(doc_id: int, request: Request):
     if not doc or doc.get("lead_id") != lead_id:
         raise HTTPException(status_code=404, detail="Документ не найден")
     return await delete_document(doc_id)
+
+
+@app.get("/api/client/pay_info")
+async def client_pay_info(request: Request):
+    """Реквизиты оплаты консультации — берутся из config, чтобы юрист мог
+    менять их без правок кода."""
+    require_client_lead(request)
+    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500),
+            "info": getattr(config, "PAYMENT_INFO", "Реквизиты уточнит юрист.")}
+
+
+@app.post("/api/client/threads/{thread_id}/pay")
+async def client_thread_pay(thread_id: int, request: Request):
+    """Клиент отмечает оплату консультации: тред переходит в waiting,
+    юристу уходит уведомление. Подтверждает юрист вручную."""
+    lead_id = require_client_lead(request)
+    thread = leads.get_thread_by_id(thread_id)
+    if not thread or thread["lead_id"] != lead_id:
+        raise HTTPException(status_code=404, detail="Обращение не найдено")
+    if thread["topic"] != "consult":
+        raise HTTPException(status_code=400, detail="Оплата относится только к консультации")
+    current = thread.get("pay_status") or "none"
+    if current == "paid":
+        raise HTTPException(status_code=400, detail="Эта консультация уже оплачена")
+    if current == "waiting":
+        return {"ok": True, "pay_status": "waiting"}
+    leads.set_thread_pay_status(thread_id, "waiting")
+    leads.add_thread_message(thread_id, "client", "Я оплатил консультацию по СБП — жду подтверждения.")
+    lead_info = leads.get_lead_by_id(lead_id)
+    try:
+        vk = vk_adapter.make_vk()
+        vk_adapter.notify_admin_text(vk, "Клиент отметил оплату консультации "
+                                     f"(лид {lead_id}, {lead_info['name'] if lead_info else '—'}). "
+                                     "Подтвердите в админке — кнопка «Подтвердить оплату» в обращении.")
+    except Exception as e:
+        print(f"Не удалось уведомить юриста об оплате: {e}")
+    return {"ok": True, "pay_status": "waiting"}
 
 
 @app.get("/api/client/court_docs/checklist")

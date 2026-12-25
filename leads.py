@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS threads (
     lead_id INTEGER NOT NULL,
     topic TEXT NOT NULL DEFAULT 'service',
     status TEXT DEFAULT 'open',
+    pay_status TEXT DEFAULT 'none',
     created_at TEXT DEFAULT (datetime('now', 'localtime'))
 );
 
@@ -143,6 +144,10 @@ def init_db(path=None):
         cols = [r[1] for r in con.execute("PRAGMA table_info(documents)")]
         if "doc_title" not in cols:
             con.execute("ALTER TABLE documents ADD COLUMN doc_title TEXT")
+        # Миграция: колонка pay_status добавлена позже (оплата консультации)
+        cols = [r[1] for r in con.execute("PRAGMA table_info(threads)")]
+        if "pay_status" not in cols:
+            con.execute("ALTER TABLE threads ADD COLUMN pay_status TEXT DEFAULT 'none'")
 
 
 def save_session(user_id, session):
@@ -251,6 +256,13 @@ def get_thread_by_id(thread_id):
         con.row_factory = sqlite3.Row
         row = con.execute("SELECT * FROM threads WHERE id = ?", (thread_id,)).fetchone()
         return dict(row) if row else None
+
+
+def set_thread_pay_status(thread_id, pay_status):
+    """Статус оплаты консультации: none | waiting (клиент отметил оплату) | paid."""
+    with sqlite3.connect(config.DB_PATH) as con:
+        con.execute("UPDATE threads SET pay_status = ? WHERE id = ?", (pay_status, thread_id))
+        con.commit()
 
 
 def format_lead(lead, vk_id):
@@ -411,6 +423,7 @@ def get_lead_threads(lead_id):
                 "SELECT * FROM thread_messages WHERE thread_id = ? ORDER BY id",
                 (r["id"],)).fetchall()
             threads.append({"id": r["id"], "topic": r["topic"], "status": r["status"],
+                            "pay_status": r["pay_status"] or "none",
                             "created_at": r["created_at"],
                             "messages": [dict(m) for m in msgs]})
         return threads
