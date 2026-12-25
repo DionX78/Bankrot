@@ -997,13 +997,18 @@ async def client_delete_document(doc_id: int, request: Request):
     return await delete_document(doc_id)
 
 
-@app.get("/api/client/pay_info")
-async def client_pay_info(request: Request):
-    """Реквизиты оплаты консультации — берутся из config, чтобы юрист мог
-    менять их без правок кода."""
-    require_client_lead(request)
-    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500),
-            "info": getattr(config, "PAYMENT_INFO", "Реквизиты уточнит юрист.")}
+@app.get("/api/client/threads/{thread_id}/pay_info")
+async def client_thread_pay_info(thread_id: int, request: Request):
+    """Реквизиты оплаты консультации для конкретного обращения.
+    Комментарий формируется автоматически: «Лид N-M» — юрист сверяет
+    платёж без уточнений. Реквизиты берутся из config."""
+    lead_id = require_client_lead(request)
+    thread = leads.get_thread_by_id(thread_id)
+    if not thread or thread["lead_id"] != lead_id:
+        raise HTTPException(status_code=404, detail="Обращение не найдено")
+    info = getattr(config, "PAYMENT_INFO", "Реквизиты уточнит юрист.")
+    info += f"\nВ комментарии к переводу укажите: Лид {lead_id}-{thread_id}"
+    return {"sum": getattr(config, "PAYMENT_SUM_RUB", 1500), "info": info}
 
 
 @app.post("/api/client/threads/{thread_id}/pay")
