@@ -42,6 +42,49 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from fastapi import Response
+from fastapi.responses import JSONResponse
+
+# --- ЗАКРЫТИЕ АДМИН-ЭНДПОИНТОВ ---
+# Сессия юриста: выдаётся при входе (cookie lawyer_session), проверяется на каждом
+# /api/admin/* вызове. Лиды и документы дополнительно сверяются с владельцем.
+ADMIN_PUBLIC = {"/api/admin/login", "/api/admin/logout", "/api/admin/me"}
+
+@app.middleware("http")
+async def admin_auth_middleware(request, call_next):
+    path = request.url.path
+    if path.startswith("/api/admin/"):
+        token = request.headers.get("X-Session-Token") or request.cookies.get("lawyer_session") or ""
+        sess = leads.get_lawyer_session(token)
+        if sess:
+            request.state.lawyer_session = sess
+        if path not in ADMIN_PUBLIC and not sess:
+            return JSONResponse(status_code=401, content={"detail": "Требуется вход"})
+        # Разрешение на конкретные объекты: лид, документ, обращение
+        if sess:
+            m = re.match(r"^/api/admin/leads/(\d+)(?:/|$)", path)
+            if m:
+                lead = leads.get_lead_by_id(int(m.group(1)))
+                if not lead:
+                    return JSONResponse(status_code=404, content={"detail": "Лид не найден"})
+                if not sess.get("is_admin") and lead.get("lawyer_id") != sess.get("lawyer_id"):
+                    return JSONResponse(status_code=403, content={"detail": "Нет доступа к этому лиду"})
+            m = re.match(r"^/api/admin/threads/(\d+)/reply$", path)
+            if m:
+                thread = leads.get_thread_by_id(int(m.group(1)))
+                if thread:
+                    lead = leads.get_lead_by_id(thread["lead_id"])
+                    if not sess.get("is_admin") and lead.get("lawyer_id") != sess.get("lawyer_id"):
+                        return JSONResponse(status_code=403, content={"detail": "Нет доступа к этому обращению"})
+            m = re.match(r"^/api/admin/documents/(\d+)", path)
+            if m:
+                doc = leads.get_document_by_id(int(m.group(1)))
+                if doc:
+                    lead = leads.get_lead_by_id(doc["lead_id"])
+                    if not sess.get("is_admin") and lead.get("lawyer_id") != sess.get("lawyer_id"):
+                        return JSONResponse(status_code=403, content={"detail": "Нет доступа к этому документу"})
+    return await call_next(request)
+
 @app.post("/api/chat")
 async def chat_endpoint(request: Request):
     """Принимает текст от виджета, возвращает ответ бота."""
@@ -114,7 +157,7 @@ class LoginData(BaseModel):
     password: str
 
 @app.post("/api/admin/login")
-async def admin_login(data: LoginData):
+async def admin_login(data: LoginData, response: Response):
     lawyer = leads.get_lawyer_by_email(data.email)
     if not lawyer:
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
@@ -123,13 +166,36 @@ async def admin_login(data: LoginData):
     if lawyer["password_hash"] != pwd_hash:
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
     
+    token = leads.create_lawyer_session(lawyer["id"], is_admin=(lawyer["role"] == "super_admin"))
+    response.set_cookie(
+        "lawyer_session", token,
+        max_age=leads.SESSION_TTL_DAYS * 86400, samesite="lax", httponly=True)
     return {"lawyer_id": lawyer["id"], "name": lawyer["name"]}
 
+
+@app.post("/api/admin/logout")
+async def admin_logout(request: Request, response: Response):
+    token = request.headers.get("X-Session-Token") or request.cookies.get("lawyer_session") or ""
+    leads.delete_session(token, "lawyer")
+    response.delete_cookie("lawyer_session")
+    return {"ok": True}
+
+
+@app.get("/api/admin/me")
+async def admin_me(request: Request):
+    sess = getattr(request.state, "lawyer_session", None)
+    if not sess:
+        raise HTTPException(status_code=401, detail="Требуется вход")
+    return {"lawyer_id": sess["lawyer_id"], "is_admin": sess.get("is_admin", False)}
+
 @app.get("/api/admin/leads")
-async def get_admin_leads(lawyer_id: int, status: str = "all"):
+async def get_admin_leads(lawyer_id: int, request: Request, status: str = "all"):
     """Список лидов юриста. status: all | new | in_progress | callback |
     contract | rejected | unanswered (есть неотвеченные сообщения клиентов).
     В каждом лиде unread — число неотвеченных сообщений клиента."""
+    sess = getattr(request.state, "lawyer_session", None)
+    if sess and not sess.get("is_admin") and lawyer_id != sess.get("lawyer_id"):
+        raise HTTPException(status_code=403, detail="Нет доступа к чужим лидам")
     if status == "unanswered":
         rows = leads.get_leads_by_lawyer(lawyer_id)
     else:
@@ -864,6 +930,41 @@ async def client_question(request: Request):
         print(f"Не удалось отправить обращение в ВК: {e}")
         sent = False
     return {"ok": True, "thread_id": thread_id, "vk_sent": sent}
+
+
+# Клиентские версии действий, которые раньше ходили через открытые админ-эндпоинты.
+# Логика не дублируется — переиспользуются те же функции с lead_id из клиентской сессии.
+@app.post("/api/client/upload")
+async def client_upload(request: Request):
+    lead_id = require_client_lead(request)
+    return await upload_document(lead_id, request)
+
+
+@app.post("/api/client/extract")
+async def client_extract(request: Request):
+    lead_id = require_client_lead(request)
+    return await extract_data(lead_id, request)
+
+
+@app.post("/api/client/personal_from_ki")
+async def client_personal_from_ki(request: Request):
+    lead_id = require_client_lead(request)
+    return await personal_from_ki(lead_id)
+
+
+@app.post("/api/client/save_data")
+async def client_save_data(request: Request):
+    lead_id = require_client_lead(request)
+    return await save_lead_custom_data(lead_id, request)
+
+
+@app.delete("/api/client/documents/{doc_id}")
+async def client_delete_document(doc_id: int, request: Request):
+    lead_id = require_client_lead(request)
+    doc = leads.get_document_by_id(doc_id)
+    if not doc or doc.get("lead_id") != lead_id:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    return await delete_document(doc_id)
 
 
 @app.get("/api/client/court_docs/checklist")

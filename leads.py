@@ -479,23 +479,23 @@ def use_client_token(raw_token, path=None):
         return row["lead_id"]
 
 
-def create_client_session(lead_id, path=None):
-    """Долгосрочная клиентская сессия после первого входа по magic-link.
-    Возвращает СЫРОЙ токен сессии (хранится в localStorage клиента)."""
+def create_session(role, payload, path=None):
+    """Универсальная сессия (юрист/клиент). Сырой токен возвращается один раз,
+    в БД хранится только хеш-ключ "роль:sha256(токен)"."""
     path = path or config.DB_PATH
     init_db(path)
     raw = secrets.token_urlsafe(32)
-    save_session("client:" + _token_hash(raw), {"role": "client", "lead_id": lead_id})
+    save_session(role + ":" + _token_hash(raw), dict(role=role, **payload))
     return raw
 
 
-def get_client_session(raw_session, path=None):
-    """Проверяет сессию клиента. Возвращает lead_id или None."""
-    if not raw_session:
+def _get_session(key, role, path=None):
+    """Читает сессию по ключу и роли. Продлевает срок при каждом использовании:
+    активный пользователь не теряет доступ, пока пользуется им."""
+    if not key:
         return None
     path = path or config.DB_PATH
     init_db(path)
-    key = "client:" + _token_hash(raw_session)
     with sqlite3.connect(path) as con:
         con.row_factory = sqlite3.Row
         row = con.execute("SELECT data, ts FROM sessions WHERE user_id = ?", (key,)).fetchone()
@@ -507,13 +507,45 @@ def get_client_session(raw_session, path=None):
             data = json.loads(row["data"])
         except Exception:
             return None
-        if data.get("role") != "client":
+        if data.get("role") != role:
             return None
-        # Продлеваем сессию при каждом использовании: активный клиент не теряет
-        # доступ к кабинету, пока пользуется им (90 дней от последнего визита)
         con.execute("UPDATE sessions SET ts = ? WHERE user_id = ?", (time.time(), key))
         con.commit()
-        return data.get("lead_id")
+        return data
+
+
+def create_client_session(lead_id, path=None):
+    """Долгосрочная клиентская сессия после первого входа по magic-link.
+    Возвращает СЫРОЙ токен сессии (хранится в localStorage клиента)."""
+    return create_session("client", {"lead_id": lead_id}, path)
+
+
+def get_client_session(raw_session, path=None):
+    """Проверяет сессию клиента. Возвращает lead_id или None."""
+    data = _get_session("client:" + _token_hash(raw_session), "client", path)
+    return data.get("lead_id") if data else None
+
+
+def create_lawyer_session(lawyer_id, is_admin=False, path=None):
+    """Сессия юриста для закрытых админ-эндпоинтов. Токен уходит в cookie."""
+    return create_session("lawyer", {"lawyer_id": lawyer_id, "is_admin": is_admin}, path)
+
+
+def get_lawyer_session(raw_session, path=None):
+    """Проверяет сессию юриста. Возвращает dict (lawyer_id, is_admin) или None."""
+    return _get_session("lawyer:" + _token_hash(raw_session), "lawyer", path)
+
+
+def delete_session(raw_token, role, path=None):
+    """Выход: удаляем сессию по сырому токену."""
+    if not raw_token:
+        return
+    path = path or config.DB_PATH
+    init_db(path)
+    with sqlite3.connect(path) as con:
+        con.execute("DELETE FROM sessions WHERE user_id = ?",
+                    (role + ":" + _token_hash(raw_token),))
+        con.commit()
 
 
 def find_active_client_lead(platform=None, platform_user_id=None, phone=None, path=None):

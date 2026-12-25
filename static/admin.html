@@ -530,10 +530,23 @@
   if (IS_CLIENT) {
     clientInit();
   } else if (currentLawyerId) {
-    document.getElementById("login-screen").classList.add("hidden");
-    document.getElementById("app-screen").classList.remove("hidden");
-    document.getElementById("user-name").innerText = localStorage.getItem("admin_user_name") || "Юрист";
-    loadLeads("all");
+    // Сессия юриста живёт в cookie и проверяется на сервере;
+    // localStorage — только отображаемое имя.
+    fetch(`${API_URL}/api/admin/me`).then(res => {
+      if (res.ok) {
+        document.getElementById("login-screen").classList.add("hidden");
+        document.getElementById("app-screen").classList.remove("hidden");
+        document.getElementById("user-name").innerText = localStorage.getItem("admin_user_name") || "Юрист";
+        loadLeads("all");
+      } else {
+        // Сессия истекла — выходим без серверного запроса, она уже недействительна
+        localStorage.removeItem("admin_lawyer_id");
+        localStorage.removeItem("admin_user_name");
+        location.reload();
+      }
+    }).catch(() => {
+      document.getElementById("login-error") && (document.getElementById("login-error").innerText = "Ошибка сети");
+    });
   }
 
   async function doLogin() {
@@ -569,9 +582,11 @@
   }
 
   function logout() {
-    localStorage.removeItem("admin_lawyer_id");
-    localStorage.removeItem("admin_user_name");
-    location.reload();
+    fetch(`${API_URL}/api/admin/logout`, { method: "POST" }).catch(() => {}).finally(() => {
+      localStorage.removeItem("admin_lawyer_id");
+      localStorage.removeItem("admin_user_name");
+      location.reload();
+    });
   }
 
   async function loadLeads(status, btnElement) {
@@ -586,6 +601,7 @@
 
     try {
       const res = await fetch(`${API_URL}/api/admin/leads?lawyer_id=${currentLawyerId}&status=${status}`);
+      if (res.status === 401) { logout(); return; }
       const data = await res.json();
 
       tbody.innerHTML = "";
@@ -860,6 +876,17 @@
   // --- КЛИЕНТСКИЙ РЕЖИМ: вход по magic-link, личный кабинет ---
   function clientHeaders() {
     return { "X-Session-Token": localStorage.getItem("client_session") || "" };
+  }
+
+  // Обёртка для действий над лидом: клиент ходит в /api/client/* со своей
+  // сессией, юрист — в /api/admin/* (сессия юриста в cookie, ставится сервером).
+  async function leadFetch(path, opts) {
+    opts = opts || {};
+    if (IS_CLIENT) {
+      opts.headers = Object.assign({}, clientHeaders(), opts.headers || {});
+      return fetch(`${API_URL}/api/client/${path}`, opts);
+    }
+    return fetch(`${API_URL}/api/admin/leads/${activeLeadId}/${path}`, opts);
   }
 
   function showClientGate(msg) {
@@ -1380,7 +1407,7 @@
     }
 
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/save_data`, {
+      const res = await leadFetch("save_data", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ block_type: blockType, data: payload })
@@ -1408,7 +1435,7 @@
       formData.append("file", file);
       formData.append("doc_type", "uploaded");
       formData.append("block_type", block);
-      return fetch(`${API_URL}/api/admin/leads/${activeLeadId}/upload`, {
+      return leadFetch("upload", {
         method: "POST", body: formData
       });
     };
@@ -1654,7 +1681,11 @@
   async function deleteDoc(docId) {
     if (!confirm("Удалить документ?")) return;
     try {
-      await fetch(`${API_URL}/api/admin/documents/${docId}`, { method: "DELETE" });
+      if (IS_CLIENT) {
+        await fetch(`${API_URL}/api/client/documents/${docId}`, { method: "DELETE", headers: clientHeaders() });
+      } else {
+        await fetch(`${API_URL}/api/admin/documents/${docId}`, { method: "DELETE" });
+      }
       loadDocuments();
       loadCourtDocs();
     } catch (e) {
@@ -1920,7 +1951,9 @@
   async function fillPersonalFromKI() {
     let docExists = false;
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/documents`);
+      const res = IS_CLIENT
+        ? await fetch(`${API_URL}/api/client/documents`, { headers: clientHeaders() })
+        : await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/documents`);
       const data = await res.json();
       docExists = (data.documents || []).some(doc => (doc.block_type || 'creditors') === 'creditors');
     } catch (e) {
@@ -1935,7 +1968,7 @@
     btn.innerText = "⏳ Ищу данные...";
     btn.disabled = true;
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/personal_from_ki`, { method: "POST" });
+      const res = await leadFetch("personal_from_ki", { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Ошибка");
       const p = data.data || {};
@@ -1963,7 +1996,7 @@
     btnElement.style.opacity = "0.7";
 
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/extract`, {
+      const res = await leadFetch("extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ doc_id: docId, block_type: blockType, force: !!force })
@@ -2035,7 +2068,7 @@
     alert("ИИ обрабатывает текст, подождите..."); // Для UX
 
     try {
-      const res = await fetch(`${API_URL}/api/admin/leads/${activeLeadId}/extract`, {
+      const res = await leadFetch("extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: text, block_type: activeBlockType })
