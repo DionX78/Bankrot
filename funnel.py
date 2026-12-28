@@ -27,11 +27,6 @@ def kb(rows, one_time=False):
         ],
     }
 
-WELCOME_KB = kb([
-    [("Узнать цену банкротства", "primary")],
-    [("Задать вопрос юристу", "secondary")],
-])
-
 STATUS_KB = kb([
     [("Наёмным работником", "secondary"), ("Самозанятый", "secondary")],
     [("ИП", "secondary"), ("Пенсионер", "secondary")],
@@ -75,17 +70,8 @@ MAX_KB = kb([
     [("Нет, не пользуюсь", "secondary"), ("Не знаю, что это", "secondary")],
 ])
 
-RESUME_KB = kb([
-    [("Продолжить", "primary")],
-    [("Начать сначала", "secondary")],
-])
-
 DONE_KB = kb([
     [("Пройти заново", "secondary")],
-])
-
-CANCEL_KB = kb([
-    [("Начать сначала", "secondary")],
 ])
 
 # Спящий режим: пока клиент не нажмёт «Банкротство», бот молчит.
@@ -184,34 +170,9 @@ RESTART_WORDS = ("старт", "начать", "start", "меню", "занов�
 # --------------------------------------------------------------------------
 
 TEXTS = {
-    "other_question_q": (
-        "Понял вас. Кратко опишите ваш вопрос — я передам его {name}, "
-        "и он свяжется с вами лично.\n\n"
-        "Если передумаете и захотите пройти анкету по банкротству — просто напишите «старт»."
-    ),
     "confirm_quit_q": (
         "Понимаю. Точно хотите завершить опрос?\n\n"
         "Если нажмёте «Нет» — продолжим с того места, где остановились."
-    ),
-    "want_human_q": (
-        "Конечно. Опишите, пожалуйста, ваш вопрос — {name} свяжется с вами лично "
-        "в ближайшее время.\n\n"
-        "А если захотите пройти анкету по банкротству — просто напишите «старт»."
-    ),
-    "other_topic_ack": (
-        "Спасибо! Записал ваш вопрос. {name} свяжется с вами лично в ближайшее время. "
-        "Если понадобится что-то ещё — напишите «старт» 🙂"
-    ),
-    "resume_q": (
-        "С возвращением! Вы отвечали на вопросы анкеты некоторое время назад. "
-        "Могли поменяться обстоятельства. Продолжим с того же места или начнём заново?"
-    ),
-    "welcome": (
-        "Здравствуйте! 👋 Я помощник {name} и я помогу Вам за пару минут честно "
-        "разобрать Вашу ситуацию: подходит ли Вам банкротство, какой путь дешевле "
-        "и сколько это будет стоить именно для Вашей ситуации. Без обещаний "
-        "«спишем всё и за неделю» — только то, что говорит закон.\n\n"
-        "С чего начнем?"
     ),
 
     "status_q": (
@@ -516,9 +477,6 @@ def build_smeta(session, route):
 # --------------------------------------------------------------------------
 
 KEYBOARDS = {
-    "ask_resume": RESUME_KB,
-    "ask_status": WELCOME_KB,
-    "confirm_restart": YES_NO_KB,
     "confirm_quit": YES_NO_KB,
     "status": STATUS_KB, "debts": DEBTS_KB, "alimony": YES_NO_KB,
     "amount": AMOUNT_KB, "overdue": YES_NO_KB, "pristavy": PRISTAVY_KB,
@@ -527,8 +485,6 @@ KEYBOARDS = {
 }
 
 STATE_CHOICES = {
-    "ask_status": {"start": "Узнать цену банкротства", "ask": "Задать вопрос юристу"},
-    "confirm_restart": {"yes": "Да", "no": "Нет"},
     "confirm_quit": {"yes": "Да", "no": "Нет"},
     "status": STATUS_LABEL,
     "debts": DEBTS_LABEL,
@@ -590,38 +546,7 @@ def handle_step(session, state, value):
         prev = session.get("prev_quit_state", "status")
         session["state"] = prev
         return [_msg(TEXTS.get(prev + "_q", TEXTS["status_q"]))], None
-
-    if state == "confirm_restart":
-        if value == "yes":
-            session.clear()
-            session["state"] = "status"  # СРАЗУ переходим к первому вопросу
-            return [
-                _msg("Отлично, давайте начнем! Я помогу вам разобраться, подходит ли вам банкротство.", None),
-                _msg(TEXTS["status_q"], STATUS_KB)
-            ], None
-        else:
-            prev = session.get("prev_state", "status")
-            session["state"] = prev
-            question = TEXTS.get(prev + "_q", TEXTS["status_q"])
-            kb = KEYBOARDS.get(prev, STATUS_KB)
-            return [_msg("Хорошо, давайте продолжим с того же места.", None), _msg(question, kb)], None
-
-    if state == "ask_status":
-        if value == "ask":
-            session["state"] = "collect_topic"
-            return [_msg(TEXTS["other_question_q"].format(name=config.LAWYER_NAME), CANCEL_KB)], None
-        else:
-            session["state"] = "status"
-            return [_msg(TEXTS["status_q"], STATUS_KB)], None
-
-    if state == "ask_status":
-        if value == "ask":
-            session["state"] = "collect_topic"
-            return [_msg(TEXTS["other_question_q"].format(name=config.LAWYER_NAME), CANCEL_KB)], None
-        else:
-            session["state"] = "status"
-            return [_msg(TEXTS["status_q"], STATUS_KB)], None
-        
+ 
     elif state == "status":
         session["keys"]["status"] = value
         session["lead"]["status"] = STATUS_LABEL.get(value, value)
@@ -698,21 +623,13 @@ def handle_step(session, state, value):
 
     elif state == "name":
         session["lead"]["name"] = value[:60]
-        if session.get("is_other_question"):
-            session["state"] = "phone_other"
-        else:
-            session["state"] = "phone"
+        session["state"] = "phone"
         return [_msg(TEXTS["phone_q"].format(name=value), EMPTY_KB)], None
 
     elif state == "phone":
         session["lead"]["phone"] = value
         session["state"] = "max"
         return [_msg(TEXTS["max_q"], MAX_KB)], None
-
-    elif state == "phone_other":
-        session["lead"]["phone"] = value
-        session["state"] = "done"
-        return [_msg(TEXTS["other_topic_ack"].format(name=config.LAWYER_NAME), DONE_KB)], dict(session["lead"])
 
     elif state == "max":
         session["lead"]["max"] = MAX_LABEL.get(value, value)

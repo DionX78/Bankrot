@@ -143,8 +143,6 @@ def respond(session, text, user_id=None, sleep_mode=False):
             need_kb = funnel.YES_NO_KB
         elif st == "sleep":
             need_kb = funnel.SLEEP_KB
-        elif st == "ask_resume":
-            need_kb = funnel.RESUME_KB
         elif st in ("name", "phone"):
             need_kb = funnel.EMPTY_KB
         elif st in funnel.KEYBOARDS:
