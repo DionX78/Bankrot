@@ -81,13 +81,49 @@ RESUME_KB = kb([
 ])
 
 DONE_KB = kb([
-    [("Задать вопрос", "primary")],
     [("Пройти заново", "secondary")],
 ])
 
 CANCEL_KB = kb([
     [("Начать сначала", "secondary")],
 ])
+
+# Спящий режим: пока клиент не нажмёт «Банкротство», бот молчит.
+SLEEP_KB = kb([
+    [("Банкротство", "primary")],
+])
+
+SLEEP_PANEL_TEXT = (
+    "Здравствуйте! Я помощник {name}. "
+    "Если интересует банкротство и списание долгов — нажмите кнопку «Банкротство», "
+    "и начнём короткий опрос.\n\n"
+    "По другим вопросам можете написать сообщение — {name} ответит вам лично."
+)
+
+SLEEP_START_TEXT = (
+    "Отлично! За пару минут честно разберём вашу ситуацию: подходит ли вам "
+    "банкротство, какой путь дешевле и сколько это будет стоить именно для вашей "
+    "ситуации. Без обещаний «спишем всё и за неделю» — только то, что говорит закон."
+)
+
+SLEEP_BYE_TEXT = (
+    "Хорошо, опрос завершён. Если решитесь — нажмите «Банкротство», и начнём заново. "
+    "По другим вопросам пишите — {name} ответит вам лично."
+)
+
+CONFIRM_QUIT_TEXT = "Понимаю. Точно хотите завершить опрос?"
+
+
+def with_quit(keyboard):
+    """Добавляет кнопку «Завершить опрос» в конец любой клавиатуры этапа.
+    Копия — чтобы не мутировать общие константы."""
+    import copy
+    kb_copy = copy.deepcopy(keyboard)
+    kb_copy["buttons"].append([{"action": {"type": "text", "label": "Завершить опрос"},
+                                "color": "negative"}])
+    kb_copy["one_time"] = False
+    return kb_copy
+
 
 EMPTY_KB = {"one_time": True, "buttons": []}
 
@@ -152,6 +188,10 @@ TEXTS = {
         "Понял вас. Кратко опишите ваш вопрос — я передам его {name}, "
         "и он свяжется с вами лично.\n\n"
         "Если передумаете и захотите пройти анкету по банкротству — просто напишите «старт»."
+    ),
+    "confirm_quit_q": (
+        "Понимаю. Точно хотите завершить опрос?\n\n"
+        "Если нажмёте «Нет» — продолжим с того места, где остановились."
     ),
     "want_human_q": (
         "Конечно. Опишите, пожалуйста, ваш вопрос — {name} свяжется с вами лично "
@@ -479,6 +519,7 @@ KEYBOARDS = {
     "ask_resume": RESUME_KB,
     "ask_status": WELCOME_KB,
     "confirm_restart": YES_NO_KB,
+    "confirm_quit": YES_NO_KB,
     "status": STATUS_KB, "debts": DEBTS_KB, "alimony": YES_NO_KB,
     "amount": AMOUNT_KB, "overdue": YES_NO_KB, "pristavy": PRISTAVY_KB,
     "property": PROPERTY_KB, "income": INCOME_KB, "past": YES_NO_KB,
@@ -488,6 +529,7 @@ KEYBOARDS = {
 STATE_CHOICES = {
     "ask_status": {"start": "Узнать цену банкротства", "ask": "Задать вопрос юристу"},
     "confirm_restart": {"yes": "Да", "no": "Нет"},
+    "confirm_quit": {"yes": "Да", "no": "Нет"},
     "status": STATUS_LABEL,
     "debts": DEBTS_LABEL,
     "alimony": {"yes": "Да", "no": "Нет"},
@@ -540,6 +582,15 @@ def handle_step(session, state, value):
     if not isinstance(session.get("lead"), dict):
         session["lead"] = {}
     
+    if state == "confirm_quit":
+        if value == "yes":
+            session.clear()
+            session["state"] = "sleep"
+            return [_msg(SLEEP_BYE_TEXT.format(name=config.LAWYER_NAME), SLEEP_KB)], None
+        prev = session.get("prev_quit_state", "status")
+        session["state"] = prev
+        return [_msg(TEXTS.get(prev + "_q", TEXTS["status_q"]))], None
+
     if state == "confirm_restart":
         if value == "yes":
             session.clear()

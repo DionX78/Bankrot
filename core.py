@@ -20,69 +20,75 @@ def _save(user_id, session):
     session["ts"] = time.time()
     leads.save_session(user_id, session)
 
-def respond(session, text, user_id=None):
-    """Возвращает (messages, lead): сообщения для отправки и лид, если собран."""
-    old_state = session.get("state")
+def _start_survey(session, user_id):
+    """Единая активация опроса: чистая сессия, сразу первый вопрос анкеты."""
+    session.clear()
+    session["state"] = "status"
+    session["keys"] = {}
+    session["lead"] = {}
+    out = [{"text": funnel.SLEEP_START_TEXT, "keyboard": None},
+           {"text": funnel.TEXTS["status_q"],
+            "keyboard": funnel.with_quit(funnel.STATUS_KB)}]
+    _save(user_id, session)
+    return out, None
 
-    # ПЕРВЫЙ КОНТАКТ: нейросеть сама сгенерирует приветствие и предложит опрос
-    if not old_state:
-        session["state"] = "ask_status"
+
+def _sleep_panel(session, user_id):
+    """Панель спящего бота: приветствие + кнопка «Банкротство»."""
+    session.clear()
+    session["state"] = "sleep"
+    _save(user_id, session)
+    return [{"text": funnel.SLEEP_PANEL_TEXT.format(name=config.LAWYER_NAME),
+             "keyboard": funnel.SLEEP_KB}], None
+
+
+def respond(session, text, user_id=None, sleep_mode=False):
+    """Возвращает (messages, lead): сообщения для отправки и лид, если собран.
+
+    Один бот для ВК и сайта, различается только стартовое состояние:
+    sleep_mode=True (ВК) — первый контакт даёт панель с кнопкой «Банкротство»,
+    до нажатия бот молчит; sleep_mode=False (сайт) — бот активирован изначально,
+    первый контакт сразу запускает опрос. Дальше логика одинаковая: выход из
+    опроса — только кнопкой «Завершить опрос» (с подтверждением); после
+    завершения опроса бот снова молчит (активация — «Пройти заново»).
+    Спящие состояния: state нет, "sleep", "done", а также старые
+    "ask_status"/"collect_topic" (клиенты, начавшие до этого обновления)."""
+    old_state = session.get("state")
+    low = text.strip().lower()
 
     history = session.setdefault("history", [])
     history.append({"role": "user", "content": text})
     history[:] = history[-10:]
 
-    # 2. Если опрос уже завершен (done) — начинаем диалог заново
-    if old_state == "done":
-        session.clear()
-        session["state"] = "ask_status"
-        old_state = None  # Сбрасываем, чтобы диалог пошел как при первом контакте
-
-    # 3. Если мы собираем свободный вопрос (collect_topic)
-    if old_state == "collect_topic":
-        res = llm.analyze_topic(session, text)
-        out = []
-        lead = None
-        reply = res.get("reply", "").strip()
-        if reply:
-            out.append({"text": reply, "keyboard": None})
-
-        if res["action"] == "resume":
-            session["state"] = "status"
-            out.append({"text": funnel.TEXTS["status_q"], "keyboard": funnel.STATUS_KB})
-        elif res["action"] == "clarify":
-            if not reply:
-                out.append({"text": "Извините, я не совсем понял. Вы хотите задать вопрос или пройти опрос?", "keyboard": None})
-            out[-1]["keyboard"] = funnel.CANCEL_KB
-        else:
-            lead = session.setdefault("lead", {})
-            lead["route"] = "другой вопрос"
-            lead["other_question"] = res.get("question", text)[:500]
-            session["is_other_question"] = True
-            
-            # Собираем контакты, если их еще нет
-            if not lead.get("name"):
-                session["state"] = "name"
-                out.append({"text": funnel.TEXTS["name_q"], "keyboard": funnel.EMPTY_KB})
-            elif not lead.get("phone"):
-                session["state"] = "phone_other"
-                out.append({"text": funnel.TEXTS["phone_q"].format(name=lead["name"]), "keyboard": funnel.EMPTY_KB})
-            else:
-                session["state"] = "done"
-                if not reply:
-                    out.append({"text": funnel.TEXTS["other_topic_ack"].format(name=config.LAWYER_NAME), "keyboard": None})
-                out[-1]["keyboard"] = funnel.DONE_KB
-        _save(user_id, session)
-        return out, lead
+    # 2. СПЯЩИЙ РЕЖИМ: неактивированный бот молчит, активация — кнопкой «Банкротство».
+    if old_state in (None, "sleep", "done", "ask_status", "collect_topic"):
+        if low in ("банкротство", "пройти заново"):
+            return _start_survey(session, user_id)
+        if old_state is None and not sleep_mode:
+            # Сайт: бот активирован изначально — сразу опрос
+            return _start_survey(session, user_id)
+        if old_state is None or low in ("start", "начать"):
+            if sleep_mode:
+                # ВК: панель с кнопкой активации (в т.ч. по кнопке «Начать» сообщества)
+                return _sleep_panel(session, user_id)
+            return _start_survey(session, user_id)
+        # Всё остальное — тишина: с клиентом общается юрист.
+        return [], None
 
     # 4. Идет опрос. Спрашиваем нейросеть.
     current_state = session.get("state")
     question = funnel.TEXTS.get(current_state + "_q", "")
-    if current_state == "ask_status":
-        question = funnel.TEXTS["welcome"].format(name=config.LAWYER_NAME)
     choices = funnel.STATE_CHOICES.get(current_state, {})
     if current_state in ("name", "phone"):
         choices = {}
+
+    # Кнопка «Завершить опрос» — машинная обработка, без нейросети.
+    # Доступна на этапах опроса и ввода имени/телефона.
+    if low == "завершить опрос" and (old_state in funnel.STEP_ORDER or old_state in ("name", "phone")):
+        session["prev_quit_state"] = old_state
+        session["state"] = "confirm_quit"
+        _save(user_id, session)
+        return [{"text": funnel.CONFIRM_QUIT_TEXT, "keyboard": funnel.YES_NO_KB}], None
 
     # ПОДСТРАХОВКА: если текст полностью совпадает с текстом кнопки, не дергаем нейросеть
     matched_key = None
@@ -98,41 +104,14 @@ def respond(session, text, user_id=None):
     else:
         res = llm.analyze(session, text, question, choices, history)
 
-    # ЗАЩИТА ОТ ТУПНЯКА НА ПЕРВОМ ШАГЕ
-    # Если это первый шаг, мы запрещаем нейросети сбрасывать диалог. Только начинаем опрос.
-    if current_state == "ask_status" and res.get("action") in ("restart", "confirm_restart"):
-        res["action"] = "save"
-        res["value"] = "start"
-
     out = []
     lead = None
     reply = res.get("reply", "").strip()
 
-    # Выводим текст от нейросети, только если это НЕ interrupt.
-    # При interrupt мы выведем нашу четкую заготовку из funnel.py, чтобы не дублировать смысл.
-    if reply and res.get("action") != "interrupt":
+    if reply:
         out.append({"text": reply, "keyboard": None})
 
-    if res["action"] == "restart":
-            session.clear()
-            session["state"] = "status"  # Переводим сразу на первый вопрос
-            if not reply:
-              out.append({"text": "Хорошо, давайте начнем заново.", "keyboard": None})
-            # Сразу задаем первый вопрос, не показывая экран "С чего начнем?"
-            out.append({"text": funnel.TEXTS["status_q"], "keyboard": funnel.STATUS_KB})
-    elif res["action"] == "interrupt":
-        session["state"] = "collect_topic"
-        # Переводим в режим сбора вопроса и выдаем понятную инструкцию
-        out.append({"text": funnel.TEXTS["other_question_q"].format(name=config.LAWYER_NAME), "keyboard": funnel.CANCEL_KB})
-    elif res["action"] == "confirm_restart":
-        session["prev_state"] = current_state
-        session["state"] = "confirm_restart"
-        if not reply:
-            # Если нейросеть не написала текст, добавляем свой
-            out.append({"text": "Похоже, вы хотите начать диалог заново. Сбросить текущий опрос?", "keyboard": None})
-        # Если reply уже есть, он был добавлен выше. Кнопки прикрепятся в самом конце функции.
-        
-    elif res["action"] == "clarify":
+    if res["action"] == "clarify":
         if not reply:
             out.append({"text": "Пожалуйста, выберите вариант на кнопках.", "keyboard": None})
         out[-1]["keyboard"] = funnel.KEYBOARDS.get(current_state)
@@ -151,7 +130,7 @@ def respond(session, text, user_id=None):
         st = session.get("state")
         
         # ВОЗВРАЩАЕМ ПРОГРЕСС-БАР
-        if lead is None and st not in (None, "done", "collect_topic", "ask_status", "ask_resume", "confirm_restart"):
+        if lead is None and st not in (None, "done", "confirm_quit", "sleep"):
             prog = funnel.progress_text(session)
             if prog:
                 out[-1]["text"] = out[-1]["text"] + "\n\n" + prog
@@ -160,18 +139,20 @@ def respond(session, text, user_id=None):
         need_kb = None
         if st == "done":
             need_kb = funnel.DONE_KB
-        elif st == "collect_topic":
-            need_kb = funnel.CANCEL_KB
-        elif st == "ask_status":
-            need_kb = funnel.WELCOME_KB
+        elif st == "confirm_quit":
+            need_kb = funnel.YES_NO_KB
+        elif st == "sleep":
+            need_kb = funnel.SLEEP_KB
         elif st == "ask_resume":
             need_kb = funnel.RESUME_KB
-        elif st == "confirm_restart":
-            need_kb = funnel.YES_NO_KB
         elif st in ("name", "phone"):
             need_kb = funnel.EMPTY_KB
         elif st in funnel.KEYBOARDS:
             need_kb = funnel.KEYBOARDS[st]
+
+        # На каждом этапе опроса доступна кнопка «Завершить опрос»
+        if need_kb and (st in funnel.STEP_ORDER or st in ("name", "phone")):
+            need_kb = funnel.with_quit(need_kb)
 
         if need_kb:
             out[-1]["keyboard"] = need_kb

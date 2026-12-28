@@ -181,6 +181,10 @@ def process_message(vk, obj):
     audio_msg = next((att.get("audio_message") for att in attachments if att.get("type") == "audio_message"), None)
     
     if audio_msg and not text:
+        # Спящий режим: бот, не активированный кнопкой «Банкротство», молчит —
+        # голосовые в спячке не распознаём и не отвечаем «слушаю».
+        if core.get_session(from_id).get("state") in (None, "sleep", "done", "ask_status", "collect_topic"):
+            return
         send(vk, peer_id, "🎧 Секунду, слушаю ваше сообщение...")
         link = audio_msg.get("link_ogg") or audio_msg.get("link_mp3")
         if link:
@@ -212,7 +216,8 @@ def process_message(vk, obj):
     log("Сообщение от пользователя %s: %r" % (from_id, text[:80]))
 
     session = core.get_session(from_id)
-    messages, lead = core.respond(session, text, user_id=from_id)
+    # sleep_mode=True — ВК: до нажатия кнопки «Банкротство» бот молчит
+    messages, lead = core.respond(session, text, user_id=from_id, sleep_mode=True)
     for item in messages:
         send(vk, peer_id, item["text"], item.get("keyboard"))
 
