@@ -16,6 +16,7 @@ from vk_api.bot_longpoll import VkBotLongPoll, VkBotEventType
 
 import config
 import core
+import funnel
 import leads
 import stt
 
@@ -45,11 +46,17 @@ def send(vk, peer_id, text, keyboard=None):
         kb_copy = json.loads(json.dumps(keyboard))
         if "buttons" not in kb_copy:
             kb_copy["buttons"] = []
+        need_hidden = not kb_copy.get("inline")
             
         # Невидимая кнопка (zero-width space) со случайной длиной, 
         # чтобы ВК думал, что клавиатура каждый раз новая, и всегда её отрисовывал
-        hidden_char = "\u200b" * random.randint(1, 5)
-        kb_copy["buttons"].append([{"action": {"type": "text", "label": hidden_char}, "color": "secondary"}])
+        if need_hidden:
+            # Невидимая кнопка (zero-width space) со случайной длиной —
+            # чтобы ВК считал клавиатуру каждый раз новой и всегда её отрисовывал.
+            # Для inline-клавиатур не нужно: кнопки видны в каждом сообщении,
+            # а кнопка с невидимым текстом выглядела бы в чате пустой плашкой.
+            hidden_char = "\u200b" * random.randint(1, 5)
+            kb_copy["buttons"].append([{"action": {"type": "text", "label": hidden_char}, "color": "secondary"}])
         
         payload["keyboard"] = json.dumps(kb_copy, ensure_ascii=False)
         log("→ кнопки: %d рядов" % len(kb_copy.get("buttons", [])))
@@ -57,7 +64,16 @@ def send(vk, peer_id, text, keyboard=None):
         # Если кнопок быть не должно — принудительно скрываем их
         payload["keyboard"] = json.dumps({"one_time": True, "buttons": []})
         
-    vk.messages.send(**payload)
+    try:
+        vk.messages.send(**payload)
+    except Exception:
+        if message == "\u200b":
+            # Страховка: если ВК не принял невидимый символ, пробуем одиночный
+            # пробел — текста не видно, а клавиатура всё равно уходит.
+            payload["message"] = " "
+            vk.messages.send(**payload)
+        else:
+            raise
 
 
 # ВК принимает фото в личку только через messages-сервер фото и
@@ -229,7 +245,14 @@ def process_message(vk, obj):
         if not text:
             text = "start"
     if not text:
-        return  # вложения без текста пока не обрабатываем
+        # Вложения без текста (фото, файлы): вне опроса молча показываем
+        # inline-меню, чтобы кнопки «Банкротство»/«Получить гайд» были на виду.
+        # Внутри опроса не реагируем — вложения к анкете не относятся.
+        sess = core.get_session(from_id)
+        if sess.get("state") in (None, "sleep", "done", "ask_status",
+                                 "collect_topic", "guides", "guide_deny"):
+            send(vk, peer_id, "", keyboard=funnel.SLEEP_KB)
+        return
 
     log("Сообщение от пользователя %s: %r" % (from_id, text[:80]))
 
