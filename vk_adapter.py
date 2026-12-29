@@ -36,17 +36,32 @@ def send(vk, peer_id, text, keyboard=None):
     message = text.strip() if text else ""
     if not message:
         message = "\u200b"
+    # Пересвет клавиатуры: ВК не разворачивает свёрнутую клавиатуру, если
+    # пришла такая же. Поэтому при невидимом сообщении с полной клавиатурой
+    # сначала отправляем пустую (у клиента клавиатура исчезает), затем саму
+    # клавиатуру — она появляется заново, уже развёрнутой.
+    if message == "\u200b" and keyboard and keyboard.get("buttons"):
+        try:
+            vk.messages.send(peer_id=peer_id, message=message[:4000],
+                             random_id=random.getrandbits(31),
+                             keyboard=json.dumps({"one_time": False, "buttons": []},
+                                                 ensure_ascii=False))
+            log("Пересвет: пустая клавиатура отправлена")
+        except Exception:
+            log("Пересвет: пустая клавиатура не ушла, продолжаем")
     payload = {
         "peer_id": peer_id,
         "message": message[:4000],
         "random_id": random.getrandbits(31),
     }
     if keyboard:
-        # Делаем копию, чтобы добавить невидимую кнопку-разделитель
+        # Делаем копию, чтобы не менять исходную клавиатуру
         kb_copy = json.loads(json.dumps(keyboard))
         if "buttons" not in kb_copy:
             kb_copy["buttons"] = []
-        need_hidden = True
+        # Невидимую кнопку-разделитель больше не добавляем: клавиатура и так
+        # воспринимается как новая после пустой (см. пересвет выше).
+        need_hidden = False
             
         # Невидимая кнопка (zero-width space) со случайной длиной, 
         # чтобы ВК думал, что клавиатура каждый раз новая, и всегда её отрисовывал
