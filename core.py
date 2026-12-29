@@ -60,9 +60,9 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
     sleep_mode=True (ВК) — первый контакт даёт панель с кнопками «Банкротство»
     и «Получить гайд»; sleep_mode=False (сайт) — бот активирован изначально,
     первый контакт сразу запускает опрос. Дальше логика одинаковая: выход из
-    опроса — только кнопкой «Завершить опрос» (с подтверждением); после
-    завершения опроса на любое сообщение отвечает базовое меню (опрос заново —
-    «Банкротство»/«Пройти заново»).
+    опроса — только кнопкой «Завершить опрос» (с подтверждением); сразу после
+    завершения опроса бот возвращается в базовое меню (state "sleep"), опрос
+    заново — кнопкой «Банкротство» или текстом «Пройти заново».
     Спящие состояния: state нет, "sleep", "done", "guides", "guide_deny",
     а также старые "ask_status"/"collect_topic" (клиенты, начавшие до
     этого обновления)."""
@@ -164,9 +164,7 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
 
         # ЖЕСТКАЯ ПРИВЯЗКА КНОПОК
         need_kb = None
-        if st == "done":
-            need_kb = funnel.DONE_KB
-        elif st == "confirm_quit":
+        if st == "confirm_quit":
             need_kb = funnel.YES_NO_KB
         elif st == "sleep":
             need_kb = funnel.SLEEP_KB

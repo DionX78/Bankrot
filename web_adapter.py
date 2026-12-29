@@ -1098,21 +1098,38 @@ def read_admin():
         return FileResponse(file_path)
     return {"error": "Файл admin.html не найден в папке static"}
 
+# Карта гайдов: slug -> (файл в guides/, имя при скачивании).
+GUIDE_FILES = {
+    "otkaz-kollektory": ("otkaz-kollektory.docx",
+                         "Шаблон заявления об отказе от взаимодействия с коллекторами.docx"),
+    "sudebny-prikaz": ("sudebny-prikaz.docx",
+                       "Судебный приказ — как отменить за 10 дней.docx"),
+    "mfc-spisanie": ("mfc-spisanie.docx",
+                     "Списание долгов через МФЦ — пошаговая памятка.docx"),
+    "pristavy-otvet": ("pristavy-otvet.docx",
+                       "Как отвечать приставам — памятка должника.docx"),
+    "edinstvennoe-zhilyo": ("edinstvennoe-zhilyo.docx",
+                            "Сохранят ли единственное жильё — памятка.docx"),
+    "kreditnaya-istoriya": ("kreditnaya-istoriya.docx",
+                            "Как проверить кредитную историю — памятка.docx"),
+}
+GUIDE_MIME = ("application/vnd.openxmlformats-officedocument."
+              "wordprocessingml.document")
+
+
 @app.get("/guide/{slug}")
 async def guide_file(slug: str):
     """Бесплатные гайды: готовые DOCX из каталога guides/ в репозитории.
     Ссылки в диалоге бота ведут сюда (через nginx /bankrot_api/)."""
     gdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guides")
-    fname = {"otkaz-kollektory": "otkaz-kollektory.docx"}.get(slug)
-    if not fname:
+    item = GUIDE_FILES.get(slug)
+    if not item:
         raise HTTPException(status_code=404, detail="Гайд не найден")
+    fname, download_name = item
     fpath = os.path.join(gdir, fname)
     if not os.path.exists(fpath):
         raise HTTPException(status_code=404, detail="Гайд не найден")
-    return FileResponse(
-        fpath,
-        filename="Шаблон заявления об отказе от взаимодействия с коллекторами.docx",
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    return FileResponse(fpath, filename=download_name, media_type=GUIDE_MIME)
 
 
 @app.get("/robots.txt")
