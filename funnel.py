@@ -17,12 +17,9 @@ import config
 # Клавиатуры
 # --------------------------------------------------------------------------
 
-def kb(rows, one_time=False, inline=False):
-    # inline=True — кнопки крепятся к сообщению и видны в чате (не «спрятаны»
-    # под кнопкой клавиатуры в поле ввода, как у обычной клавиатуры).
+def kb(rows, one_time=False):
     return {
         "one_time": one_time,
-        "inline": inline,
         "buttons": [
             [{"action": {"type": "text", "label": label}, "color": color}
              for label, color in row]
@@ -86,7 +83,7 @@ MAX_KB = kb([
 SLEEP_KB = kb([
     [("Банкротство", "primary")],
     [("Получить гайд", "secondary")],
-], inline=True)
+])
 
 SLEEP_PANEL_TEXT = (
     "Здравствуйте! Я помощник {name}.\n\n"
@@ -128,7 +125,7 @@ GUIDE_LIST_TEXT = (
 
 GUIDE_KB = kb([
     [("Отменить", "negative")],
-], inline=True)
+])
 
 GUIDE_DENY_TEXT = (
     "Гайды — бесплатно для подписчиков нашего сообщества.\n\n"
@@ -139,7 +136,7 @@ GUIDE_DENY_TEXT = (
 GUIDE_DENY_KB = kb([
     [("Я подписался", "primary")],
     [("Отменить", "negative")],
-], inline=True)
+])
 
 CONFIRM_QUIT_TEXT = "Понимаю. Точно хотите завершить опрос?"
 
@@ -382,6 +379,12 @@ TEXTS = {
         "Если согласны — останется пара вопросов, чтобы передать ваши контакты юристу."
     ),
 
+    "mfc_off": (
+        "⚖️ Важное уточнение, чтобы не было недоумения: бесплатное внесудебное "
+        "банкротство через МФЦ в вашей ситуации, к сожалению, всё же недоступно — "
+        "по ряду причин. Точные причины разъясню на консультации и там же "
+        "определим дальнейший план действий."
+    ),
     "smeta_judicial_1": (
         "📋 Держите вашу персональную смету — без звёздочек и мелкого шрифта.\n\n"
         "Услуги юриста (Денис Анатольевич): {judicial} ₽ фикс.\n"
@@ -391,7 +394,8 @@ TEXTS = {
         "заявления в суд."
     ),
     "smeta_judicial_2": (
-        "Обязательные расходы (оплачиваются не мне, а по закону):\n"
+        "Обязательные расходы (оплачиваются не мне, а по закону — и уже после "
+        "того, как суд примет заявление о банкротстве):\n"
         "— депозит финансовому управляющему: 25 000 ₽;\n"
         "— публикации: примерно 16 000–17 000 ₽;\n"
         "— почтовые расходы: около 1 500 ₽.\n"
@@ -508,9 +512,6 @@ PROPERTY_LABEL = {
     "sole_home": "Единственное жильё", "mortgage": "Жильё в ипотеке",
     "assets": "Авто / вторая недвижимость", "none": "Практически ничего",
 }
-INCOME_LABEL = {
-    "official": "Работаю официально", "unofficial": "Неофициально", "none": "Не работаю",
-}
 MAX_LABEL = {
     "yes": "Да, пользуюсь МАКС", "no": "Нет, не пользуюсь", "unsure": "Не знаю, что это",
 }
@@ -561,7 +562,11 @@ def build_smeta(session, route):
         return [_msg(text)]
     if route == "judicial":
         total = config.PRICE_JUDICIAL + config.COURT_MANDATORY
+        # Во время опроса бот показывал 🔥 «есть все шансы на бесплатный
+        # вариант через МФЦ», а итоговый маршрут получился судебным. Сначала
+        # объясняем расхождение — иначе смета выглядит обманом ожиданий.
         msgs = [
+            _msg(TEXTS["mfc_off"]),
             _msg(TEXTS["smeta_judicial_1"].format(
                 judicial=_fmt(config.PRICE_JUDICIAL),
                 pay1=_fmt(config.JUDICIAL_PAYMENT_1),
@@ -598,7 +603,7 @@ STATE_CHOICES = {
     "pristavy": PRISTAVY_LABEL,
     "id_age": IDAGE_LABEL,
     "property": PROPERTY_LABEL,
-    "income": INCOME_LABEL,
+    "income": {"yes": "Да", "no": "Нет"},
     "past": {"yes": "Да", "no": "Нет"},
     "deals": {"yes": "Да", "no": "Нет"},
     "max": MAX_LABEL,
@@ -622,8 +627,13 @@ def progress_text(session):
     keys = session.get("keys", {})
     # Бесплатное банкротство: производство окончено по п.4 ч.1 ст.46 (возраст ИД не важен)
     # ЛИБО исполнительный документ не старше 7 лет (проверяется в decide_route).
+    # 🔥 показываем, только пока известные ответы ещё не закрыли МФЦ:
+    # ипотека или официальный доход закрывают внесудебный маршрут — обещание
+    # убираем сразу, а не в момент выдачи сметы.
     if keys.get("amount") in ("lt100", "100-500", "500k1m") and (
-            keys.get("pristavy") == "ended46" or keys.get("id_age") in ("lt1", "y1_7")):
+            keys.get("pristavy") == "ended46" or keys.get("id_age") in ("lt1", "y1_7")
+    ) and keys.get("property") in (None, "none", "sole_home") \
+            and keys.get("income") in (None, "no", "none"):
         msg += "\n🔥 По вашим ответам видно: есть все шансы на бесплатный вариант списания. Проверим ещё пару деталей!"
     elif idx == 5:
         msg += "\n💪 Половина пройдена, отличный темп!"
@@ -715,8 +725,8 @@ def handle_step(session, state, value):
         return msgs, None
 
     elif state == "income":
-        session["keys"]["income"] = value
-        session["lead"]["income"] = INCOME_LABEL.get(value, value)
+        session["keys"]["income"] = value  # "yes"/"no" — совпадает с кнопками
+        session["lead"]["income"] = "Да" if value == "yes" else "Нет"
         session["state"] = "past"
         return [_msg(TEXTS["past_q"], YES_NO_KB)], None
 

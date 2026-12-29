@@ -46,15 +46,13 @@ def send(vk, peer_id, text, keyboard=None):
         kb_copy = json.loads(json.dumps(keyboard))
         if "buttons" not in kb_copy:
             kb_copy["buttons"] = []
-        need_hidden = not kb_copy.get("inline")
+        need_hidden = True
             
         # Невидимая кнопка (zero-width space) со случайной длиной, 
         # чтобы ВК думал, что клавиатура каждый раз новая, и всегда её отрисовывал
         if need_hidden:
             # Невидимая кнопка (zero-width space) со случайной длиной —
             # чтобы ВК считал клавиатуру каждый раз новой и всегда её отрисовывал.
-            # Для inline-клавиатур не нужно: кнопки видны в каждом сообщении,
-            # а кнопка с невидимым текстом выглядела бы в чате пустой плашкой.
             hidden_char = "\u200b" * random.randint(1, 5)
             kb_copy["buttons"].append([{"action": {"type": "text", "label": hidden_char}, "color": "secondary"}])
         
