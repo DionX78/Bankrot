@@ -30,9 +30,14 @@ def make_vk():
 
 
 def send(vk, peer_id, text, keyboard=None):
+    # Пустое сообщение ВК не принимает: если текста нет — отправляем невидимый
+    # символ. Клиент не видит текст, но клавиатура меню обновляется.
+    message = text.strip() if text else ""
+    if not message:
+        message = "\u200b"
     payload = {
         "peer_id": peer_id,
-        "message": text[:4000],
+        "message": message[:4000],
         "random_id": random.getrandbits(31),
     }
     if keyboard:

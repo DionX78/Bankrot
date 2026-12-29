@@ -641,7 +641,10 @@ document.addEventListener("DOMContentLoaded", () => {
             // Выводим ответы бота
             if (data.messages && data.messages.length > 0) {
                 data.messages.forEach(msg => {
-                    addMessage(msg.text, true);
+                    // Сообщение без текста — только обновление клавиатуры меню
+                    if (msg.text && msg.text.trim()) {
+                        addMessage(msg.text, true);
+                    }
                     if (msg.keyboard && msg.keyboard.buttons) {
                         renderKeyboard(msg.keyboard);
                     }

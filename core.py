@@ -121,11 +121,13 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
             return _sleep_panel(session, user_id)
 
         # Договорённость: сообщения не про банкротство бот НЕ комментирует —
-        # человек общается с юристом лично в диалоге сообщества. Молчим.
+        # человек общается с юристом лично в диалоге сообщества. Но базовое
+        # меню должно быть видно всегда: молча обновляем клавиатуру без текста
+        # (в ВК отправляется невидимый символ, текст клиент не видит).
         # Исключение — веб-виджет: диалога сообщества у сайта нет, вопрос иначе
         # потеряется без ответа. Его передаём юристу как обращение.
         if not str(user_id).startswith("web_") or _is_chatter(low):
-            return [], None
+            return [{"text": "", "keyboard": funnel.SLEEP_KB}], None
 
         lead = dict(session.get("lead") or {})
         lead["route"] = "другой вопрос"
@@ -213,7 +215,8 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
         if need_kb:
             out[-1]["keyboard"] = need_kb
 
-        history.append({"role": "assistant", "content": out[-1]["text"]})
+        if out[-1]["text"]:
+            history.append({"role": "assistant", "content": out[-1]["text"]})
         history[:] = history[-10:]
 
     _save(user_id, session)
