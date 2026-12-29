@@ -309,6 +309,7 @@ def format_lead(lead, vk_id):
         "Алименты/вред: " + lead.get("alimony", "—")
         + ", просрочка 3+ мес.: " + lead.get("overdue", "—"),
         "Приставы: " + lead.get("pristavy", "—"),
+        "Исп. документ: " + lead.get("id_age", "—"),
         "Имущество: " + lead.get("property", "—"),
         "Доход: " + lead.get("income", "—"),
         "Прошлое банкротство: " + lead.get("past_bankruptcy", "—")
