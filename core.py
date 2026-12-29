@@ -34,7 +34,7 @@ def _start_survey(session, user_id):
 
 
 def _sleep_panel(session, user_id):
-    """Панель спящего бота: приветствие + кнопка «Банкротство»."""
+    """Базовое меню спящего бота: кнопки «Банкротство» и «Получить гайд»."""
     session.clear()
     session["state"] = "sleep"
     _save(user_id, session)
@@ -42,17 +42,30 @@ def _sleep_panel(session, user_id):
              "keyboard": funnel.SLEEP_KB}], None
 
 
-def respond(session, text, user_id=None, sleep_mode=False):
+def _guides(session, user_id):
+    """Список бесплатных гайдов со ссылками на скачивание."""
+    session.clear()
+    session["state"] = "guides"
+    _save(user_id, session)
+    return [{"text": funnel.GUIDE_LIST_TEXT, "keyboard": funnel.GUIDE_KB}], None
+
+
+def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
     """Возвращает (messages, lead): сообщения для отправки и лид, если собран.
 
+    check_member — колбэк проверки подписки на сообщество (только ВК):
+    возвращает True/False; на сайте None — гайды отдаются без проверки.
+
     Один бот для ВК и сайта, различается только стартовое состояние:
-    sleep_mode=True (ВК) — первый контакт даёт панель с кнопкой «Банкротство»,
-    до нажатия бот молчит; sleep_mode=False (сайт) — бот активирован изначально,
+    sleep_mode=True (ВК) — первый контакт даёт панель с кнопками «Банкротство»
+    и «Получить гайд»; sleep_mode=False (сайт) — бот активирован изначально,
     первый контакт сразу запускает опрос. Дальше логика одинаковая: выход из
     опроса — только кнопкой «Завершить опрос» (с подтверждением); после
-    завершения опроса бот снова молчит (активация — «Пройти заново»).
-    Спящие состояния: state нет, "sleep", "done", а также старые
-    "ask_status"/"collect_topic" (клиенты, начавшие до этого обновления)."""
+    завершения опроса на любое сообщение отвечает базовое меню (опрос заново —
+    «Банкротство»/«Пройти заново»).
+    Спящие состояния: state нет, "sleep", "done", "guides", "guide_deny",
+    а также старые "ask_status"/"collect_topic" (клиенты, начавшие до
+    этого обновления)."""
     old_state = session.get("state")
     low = text.strip().lower()
 
@@ -60,10 +73,24 @@ def respond(session, text, user_id=None, sleep_mode=False):
     history.append({"role": "user", "content": text})
     history[:] = history[-10:]
 
-    # 2. СПЯЩИЙ РЕЖИМ: неактивированный бот молчит, активация — кнопкой «Банкротство».
-    if old_state in (None, "sleep", "done", "ask_status", "collect_topic"):
+    # 2. БАЗОВОЕ МЕНЮ: вне опроса на любое сообщение отвечает меню
+    # («Банкротство», «Получить гайд») — меню не должно пропадать из диалога.
+    if old_state in (None, "sleep", "done", "ask_status", "collect_topic", "guides", "guide_deny"):
         if low in ("банкротство", "пройти заново"):
             return _start_survey(session, user_id)
+        if low in ("получить гайд", "я подписался"):
+            if check_member is None:
+                # Сайт: проверка подписки на сообщество ВК технически недоступна —
+                # список гайдов отдаём сразу.
+                return _guides(session, user_id)
+            if check_member():
+                return _guides(session, user_id)
+            session.clear()
+            session["state"] = "guide_deny"
+            out = [{"text": funnel.GUIDE_DENY_TEXT.format(group_id=config.GROUP_ID),
+                    "keyboard": funnel.GUIDE_DENY_KB}]
+            _save(user_id, session)
+            return out, None
         if old_state is None and not sleep_mode:
             # Сайт: бот активирован изначально — сразу опрос
             return _start_survey(session, user_id)
@@ -72,8 +99,8 @@ def respond(session, text, user_id=None, sleep_mode=False):
                 # ВК: панель с кнопкой активации (в т.ч. по кнопке «Начать» сообщества)
                 return _sleep_panel(session, user_id)
             return _start_survey(session, user_id)
-        # Всё остальное — тишина: с клиентом общается юрист.
-        return [], None
+        # Любое другое сообщение вне опроса — снова базовое меню.
+        return _sleep_panel(session, user_id)
 
     # 4. Идет опрос. Спрашиваем нейросеть.
     current_state = session.get("state")

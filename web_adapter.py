@@ -1085,6 +1085,23 @@ def read_admin():
         return FileResponse(file_path)
     return {"error": "Файл admin.html не найден в папке static"}
 
+@app.get("/guide/{slug}")
+async def guide_file(slug: str):
+    """Бесплатные гайды: готовые DOCX из каталога guides/ в репозитории.
+    Ссылки в диалоге бота ведут сюда (через nginx /bankrot_api/)."""
+    gdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guides")
+    fname = {"otkaz-kollektory": "otkaz-kollektory.docx"}.get(slug)
+    if not fname:
+        raise HTTPException(status_code=404, detail="Гайд не найден")
+    fpath = os.path.join(gdir, fname)
+    if not os.path.exists(fpath):
+        raise HTTPException(status_code=404, detail="Гайд не найден")
+    return FileResponse(
+        fpath,
+        filename="Шаблон заявления об отказе от взаимодействия с коллекторами.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
 @app.get("/robots.txt")
 def read_robots():
     file_path = os.path.join("static", "robots.txt")

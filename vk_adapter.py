@@ -167,6 +167,19 @@ def notify_admin(vk, vk_id, lead):
     notify_admin_text(vk, leads.format_lead(lead, vk_id))
 
 
+def is_member(vk, user_id):
+    """Состоит ли пользователь в сообществе (проверка перед выдачей гайдов).
+    При сбое ВК-API считаем, что не подписан, — гайд не отдаём."""
+    try:
+        res = vk.groups.isMember(group_id=config.GROUP_ID, user_id=user_id)
+        if isinstance(res, dict):
+            return bool(res.get("member"))
+        return bool(res)
+    except Exception as exc:
+        log("isMember не сработал (%s) — считаю, что не подписан" % repr(exc))
+        return False
+
+
 def process_message(vk, obj):
     log("process_message: from_id=%r text=%r" % (obj.get("from_id"), obj.get("text")))
     text = (obj.get("text") or "").strip()
@@ -183,7 +196,7 @@ def process_message(vk, obj):
     if audio_msg and not text:
         # Спящий режим: бот, не активированный кнопкой «Банкротство», молчит —
         # голосовые в спячке не распознаём и не отвечаем «слушаю».
-        if core.get_session(from_id).get("state") in (None, "sleep", "done", "ask_status", "collect_topic"):
+        if core.get_session(from_id).get("state") in (None, "sleep", "done", "ask_status", "collect_topic", "guides", "guide_deny"):
             return
         send(vk, peer_id, "🎧 Секунду, слушаю ваше сообщение...")
         link = audio_msg.get("link_ogg") or audio_msg.get("link_mp3")
@@ -216,8 +229,10 @@ def process_message(vk, obj):
     log("Сообщение от пользователя %s: %r" % (from_id, text[:80]))
 
     session = core.get_session(from_id)
-    # sleep_mode=True — ВК: до нажатия кнопки «Банкротство» бот молчит
-    messages, lead = core.respond(session, text, user_id=from_id, sleep_mode=True)
+    # sleep_mode=True — ВК: вне опроса бот отвечает базовым меню;
+    # check_member — проверка подписки перед выдачей гайдов
+    messages, lead = core.respond(session, text, user_id=from_id, sleep_mode=True,
+                                  check_member=lambda: is_member(vk, from_id))
     for item in messages:
         send(vk, peer_id, item["text"], item.get("keyboard"))
 
