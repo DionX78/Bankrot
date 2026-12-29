@@ -110,18 +110,14 @@ GUIDE_URL = config.SERVICE_URL + "/bankrot_api/guide/"
 # Файлы хранятся в guides/ репозитория, раздаются эндпоинтом /bankrot_api/guide/{slug}.
 GUIDES = {
     "otkaz-kollektory": "✅ Отказ от контактов с коллекторами",
-    "sudebny-prikaz": "⚖️ Судебный приказ: как отменить за 10 дней",
-    "mfc-spisanie": "🏦 Списание долгов через МФЦ",
-    "pristavy-otvet": "📞 Как отвечать приставам",
-    "edinstvennoe-zhilyo": "🏠 Сохранят ли единственное жильё",
-    "kreditnaya-istoriya": "📝 Проверка кредитной истории",
+    "chto-ne-zaberut": "🛡️ Что точно не заберут при банкротстве",
 }
 
 GUIDE_LIST_TEXT = (
     "Собрал для вас бесплатные памятки:\n\n"
-    + "\n".join(
-        "%d. %s\n   %s%s" % (i, title, GUIDE_URL, slug)
-        for i, (slug, title) in enumerate(GUIDES.items(), 1))
+    + "\n\n".join(
+        "%s\n   %s%s" % (title, GUIDE_URL, slug)
+        for slug, title in GUIDES.items())
     + "\n\nПо каждой ссылке скачивается готовый документ — бланк или памятка "
       "в формате Word.\n\n"
     "«Отменить» — вернуться в базовое меню."

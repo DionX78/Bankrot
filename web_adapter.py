@@ -1102,16 +1102,8 @@ def read_admin():
 GUIDE_FILES = {
     "otkaz-kollektory": ("otkaz-kollektory.docx",
                          "Шаблон заявления об отказе от взаимодействия с коллекторами.docx"),
-    "sudebny-prikaz": ("sudebny-prikaz.docx",
-                       "Судебный приказ — как отменить за 10 дней.docx"),
-    "mfc-spisanie": ("mfc-spisanie.docx",
-                     "Списание долгов через МФЦ — пошаговая памятка.docx"),
-    "pristavy-otvet": ("pristavy-otvet.docx",
-                       "Как отвечать приставам — памятка должника.docx"),
-    "edinstvennoe-zhilyo": ("edinstvennoe-zhilyo.docx",
-                            "Сохранят ли единственное жильё — памятка.docx"),
-    "kreditnaya-istoriya": ("kreditnaya-istoriya.docx",
-                            "Как проверить кредитную историю — памятка.docx"),
+    "chto-ne-zaberut": ("chto-ne-zaberut.docx",
+                        "Что точно не заберут при банкротстве — памятка.docx"),
 }
 GUIDE_MIME = ("application/vnd.openxmlformats-officedocument."
               "wordprocessingml.document")
