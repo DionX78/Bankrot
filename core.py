@@ -101,13 +101,14 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
                     "keyboard": funnel.GUIDE_DENY_KB}]
             _save(user_id, session)
             return out, None
-        if old_state is None and not sleep_mode:
-            # Сайт: бот активирован изначально — сразу опрос
-            return _start_survey(session, user_id)
-        if old_state is None or low in ("start", "начать"):
+        if old_state is None:
             if sleep_mode:
                 # ВК: панель с кнопкой активации (в т.ч. по кнопке «Начать» сообщества)
                 return _sleep_panel(session, user_id)
+            # Сайт: бот активирован изначально — сразу опрос
+            return _start_survey(session, user_id)
+        # «Начать»/«старт» — те же команды, что и кнопка «Банкротство».
+        if low in ("start", "начать", "старт"):
             return _start_survey(session, user_id)
         # Управление меню: «Отменить» — обратно в панель, «гайд/памятки» — в список.
         if low in ("отменить",):
@@ -119,15 +120,12 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
         if old_state in ("ask_status", "collect_topic"):
             return _sleep_panel(session, user_id)
 
-        # Свободный вопрос в базовом меню — это обращение юристу, а не повод
-        # повторять приветствие: передаём текст Денису и сохраняем в кабинете.
-        if user_id is None:
-            return _sleep_panel(session, user_id)
-        if _is_chatter(low):
-            session["state"] = "sleep"
-            _save(user_id, session)
-            return [{"text": funnel.TEXTS["other_q_hello"],
-                     "keyboard": funnel.SLEEP_KB}], None
+        # Договорённость: сообщения не про банкротство бот НЕ комментирует —
+        # человек общается с юристом лично в диалоге сообщества. Молчим.
+        # Исключение — веб-виджет: диалога сообщества у сайта нет, вопрос иначе
+        # потеряется без ответа. Его передаём юристу как обращение.
+        if not str(user_id).startswith("web_") or _is_chatter(low):
+            return [], None
 
         lead = dict(session.get("lead") or {})
         lead["route"] = "другой вопрос"
