@@ -265,8 +265,13 @@ def set_thread_pay_status(thread_id, pay_status):
         con.commit()
 
 
-def format_lead(lead, vk_id):
-    """Человекочитаемый текст уведомления для юриста."""
+def format_lead(lead, vk_id, title=None):
+    """Человекочитаемый текст уведомления для юриста.
+
+    title — необязательный заголовок вместо «Новый лид по банкротству!»
+    (например, для предварительных оценок МФЦ)."""
+    if title is None:
+        title = "🔥 Новый лид по банкротству!"
     if lead.get("route") in ("другой вопрос", "запрос к юристу"):
         lines = [
             "💬 Новое обращение (не банкротство)",
@@ -296,7 +301,7 @@ def format_lead(lead, vk_id):
         return "\n".join(lines)
 
     lines = [
-        "🔥 Новый лид по банкротству!",
+        title,
         "",
         "Имя: " + lead.get("name", "—"),
         "Телефон: " + lead.get("phone", "—"),

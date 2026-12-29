@@ -104,27 +104,40 @@ async def chat_endpoint(request: Request):
         
         # Если собрали лид, отправляем его админу в ВК (пока так)
         if lead:
-            lead_id = leads.save_lead(user_id, lead, platform="web")
-            # Выдаём клиенту magic-link на его личный кабинет
-            client_link = None
-            try:
-                raw = leads.create_client_token(lead_id, "web", user_id)
-                client_link = f"{config.SERVICE_URL}/bankrot_client/?token={raw}"
-            except Exception as e:
-                print(f"Не удалось создать magic-link: {e}")
-            # Используем существующую функцию отправки из vk_adapter
-            try:
-                vk = vk_adapter.make_vk()
-                vk_adapter.notify_admin(vk, user_id, lead)
-                print(f"Лид с сайта отправлен в ВК: {lead.get('name')}")
-            except Exception as e:
-                print(f"Не удалось отправить лид в ВК: {e}")
-            if client_link:
-                messages.append({"text":
-                    "Готово! Ваш личный кабинет открыт: " +
-                    '<a href="' + client_link + '" target="_blank">открыть личный кабинет</a>' +
-                    "\nТам можно следить за документами и общаться с юристом. Войдите хотя бы раз, после этого доступ сохраняется. " +
-                    "Ссылка личная: по ней открываются ваши данные — никому её не пересылайте."})
+            if lead.get("route") == "внесудебное (МФЦ)":
+                # Предварительная оценка МФЦ: в базу лидов и админку не пишем —
+                # процедура бесплатная, до консультации лид не «зрелый».
+                # Юристу — только уведомление в личку ВК.
+                try:
+                    vk = vk_adapter.make_vk()
+                    vk_adapter.notify_admin_text(vk, leads.format_lead(
+                        lead, user_id,
+                        title="🧭 Предварительная оценка: внесудебное банкротство через МФЦ"))
+                    print("Оценка МФЦ с сайта отправлена в ВК: %s" % lead.get("name"))
+                except Exception as e:
+                    print(f"Не удалось отправить оценку МФЦ в ВК: {e}")
+            else:
+                lead_id = leads.save_lead(user_id, lead, platform="web")
+                # Выдаём клиенту magic-link на его личный кабинет
+                client_link = None
+                try:
+                    raw = leads.create_client_token(lead_id, "web", user_id)
+                    client_link = f"{config.SERVICE_URL}/bankrot_client/?token={raw}"
+                except Exception as e:
+                    print(f"Не удалось создать magic-link: {e}")
+                # Используем существующую функцию отправки из vk_adapter
+                try:
+                    vk = vk_adapter.make_vk()
+                    vk_adapter.notify_admin(vk, user_id, lead)
+                    print(f"Лид с сайта отправлен в ВК: {lead.get('name')}")
+                except Exception as e:
+                    print(f"Не удалось отправить лид в ВК: {e}")
+                if client_link:
+                    messages.append({"text":
+                        "Готово! Ваш личный кабинет открыт: " +
+                        '<a href="' + client_link + '" target="_blank">открыть личный кабинет</a>' +
+                        "\nТам можно следить за документами и общаться с юристом. Войдите хотя бы раз, после этого доступ сохраняется. " +
+                        "Ссылка личная: по ней открываются ваши данные — никому её не пересылайте."})
 
         # Формируем ответ для виджета (передаем и текст, и клавиатуру)
         return {

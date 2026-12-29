@@ -237,21 +237,31 @@ def process_message(vk, obj):
         send(vk, peer_id, item["text"], item.get("keyboard"))
 
     if lead:
-        lead_id = leads.save_lead(from_id, lead, platform="vk")
-        log("Лид: %s, %s, маршрут: %s" % (lead.get("name"), lead.get("phone"), lead.get("route")))
-        notify_admin(vk, from_id, lead)
-        # Выдаём клиенту magic-link: при повторном опросе save_lead обновит
-        # существующий лид, поэтому ссылка всегда ведёт в один и тот же кабинет.
-        try:
-            raw = leads.create_client_token(lead_id, "vk", str(from_id))
-            link = config.SERVICE_URL + "/bankrot_client/?token=" + raw
-            send(vk, peer_id,
-                 "Ваш личный кабинет: " + link +
-                 "\nВход по ссылке — там можно следить за документами и писать юристу. "
-                 "Войдите хотя бы раз, после этого доступ сохраняется. "
-                 "Ссылка личная: по ней открываются ваши данные — никому её не пересылайте.")
-        except Exception as exc:
-            log("Не удалось выдать magic-link: %s" % exc)
+        if lead.get("route") == "внесудебное (МФЦ)":
+            # Предварительная оценка МФЦ: в базу лидов и админку не пишем —
+            # процедура бесплатная, до консультации лид не «зрелый».
+            # Юристу — только уведомление в личку, дальше контактирует лично.
+            log("Оценка МФЦ (в базу не пишем): %s, %s"
+                % (lead.get("name"), lead.get("phone")))
+            notify_admin_text(vk, leads.format_lead(
+                lead, from_id,
+                title="🧭 Предварительная оценка: внесудебное банкротство через МФЦ"))
+        else:
+            lead_id = leads.save_lead(from_id, lead, platform="vk")
+            log("Лид: %s, %s, маршрут: %s" % (lead.get("name"), lead.get("phone"), lead.get("route")))
+            notify_admin(vk, from_id, lead)
+            # Выдаём клиенту magic-link: при повторном опросе save_lead обновит
+            # существующий лид, поэтому ссылка всегда ведёт в один и тот же кабинет.
+            try:
+                raw = leads.create_client_token(lead_id, "vk", str(from_id))
+                link = config.SERVICE_URL + "/bankrot_client/?token=" + raw
+                send(vk, peer_id,
+                     "Ваш личный кабинет: " + link +
+                     "\nВход по ссылке — там можно следить за документами и писать юристу. "
+                     "Войдите хотя бы раз, после этого доступ сохраняется. "
+                     "Ссылка личная: по ней открываются ваши данные — никому её не пересылайте.")
+            except Exception as exc:
+                log("Не удалось выдать magic-link: %s" % exc)
 
 
 def extract_message(raw):
