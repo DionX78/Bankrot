@@ -50,6 +50,16 @@ def _guides(session, user_id):
     return [{"text": funnel.GUIDE_LIST_TEXT, "keyboard": funnel.GUIDE_KB}], None
 
 
+# Короткие «вежливые» реплики в базовом меню — обращение юристу не создаём.
+CHATTER_WORDS = ("привет", "здравств", "добрый день", "добрый вечер", "доброе утро",
+                 "спасибо", "благодар", "ок", "окей", "пока", "до свидан")
+
+
+def _is_chatter(low):
+    """Приветствия, спасибо и прощания — отвечаем сами, без обращения юристу."""
+    return len(low.split()) <= 2 and any(w in low for w in CHATTER_WORDS)
+
+
 def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
     """Возвращает (messages, lead): сообщения для отправки и лид, если собран.
 
@@ -99,8 +109,33 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
                 # ВК: панель с кнопкой активации (в т.ч. по кнопке «Начать» сообщества)
                 return _sleep_panel(session, user_id)
             return _start_survey(session, user_id)
-        # Любое другое сообщение вне опроса — снова базовое меню.
-        return _sleep_panel(session, user_id)
+        # Управление меню: «Отменить» — обратно в панель, «гайд/памятки» — в список.
+        if low in ("отменить",):
+            return _sleep_panel(session, user_id)
+        if low in ("гайд", "гайды", "памятки"):
+            return _guides(session, user_id)
+
+        # Легаси-состояния старых клиентов — мягко возвращаем в меню.
+        if old_state in ("ask_status", "collect_topic"):
+            return _sleep_panel(session, user_id)
+
+        # Свободный вопрос в базовом меню — это обращение юристу, а не повод
+        # повторять приветствие: передаём текст Денису и сохраняем в кабинете.
+        if user_id is None:
+            return _sleep_panel(session, user_id)
+        if _is_chatter(low):
+            session["state"] = "sleep"
+            _save(user_id, session)
+            return [{"text": funnel.TEXTS["other_q_hello"],
+                     "keyboard": funnel.SLEEP_KB}], None
+
+        lead = dict(session.get("lead") or {})
+        lead["route"] = "другой вопрос"
+        lead["other_question"] = text[:500]
+        session["state"] = "sleep"
+        _save(user_id, session)
+        return [{"text": funnel.TEXTS["other_q_reply"],
+                 "keyboard": funnel.SLEEP_KB}], lead
 
     # 4. Идет опрос. Спрашиваем нейросеть.
     current_state = session.get("state")

@@ -1098,16 +1098,16 @@ def read_admin():
         return FileResponse(file_path)
     return {"error": "Файл admin.html не найден в папке static"}
 
-# Карта гайдов: slug -> (файл в guides/, имя при скачивании).
+# Карта гайдов: slug -> (файл в guides/, имя при скачивании, MIME-тип).
 GUIDE_FILES = {
     "otkaz-kollektory": ("otkaz-kollektory.docx",
-                         "Шаблон заявления об отказе от взаимодействия с коллекторами.docx"),
-    "chto-ne-zaberut": ("chto-ne-zaberut.docx",
-                        "Что точно не заберут при банкротстве — памятка.docx"),
+                         "Шаблон заявления об отказе от взаимодействия с коллекторами.docx",
+                         "application/vnd.openxmlformats-officedocument."
+                         "wordprocessingml.document"),
+    "chto-ne-zaberut": ("chto-ne-zaberut.pdf",
+                        "Что точно не заберут при банкротстве — памятка.pdf",
+                        "application/pdf"),
 }
-GUIDE_MIME = ("application/vnd.openxmlformats-officedocument."
-              "wordprocessingml.document")
-
 
 @app.get("/guide/{slug}")
 async def guide_file(slug: str):
@@ -1117,11 +1117,11 @@ async def guide_file(slug: str):
     item = GUIDE_FILES.get(slug)
     if not item:
         raise HTTPException(status_code=404, detail="Гайд не найден")
-    fname, download_name = item
+    fname, download_name, mime = item
     fpath = os.path.join(gdir, fname)
     if not os.path.exists(fpath):
         raise HTTPException(status_code=404, detail="Гайд не найден")
-    return FileResponse(fpath, filename=download_name, media_type=GUIDE_MIME)
+    return FileResponse(fpath, filename=download_name, media_type=mime)
 
 
 @app.get("/robots.txt")
