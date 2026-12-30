@@ -77,9 +77,11 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
     # 2. БАЗОВОЕ МЕНЮ: вне опроса на любое сообщение отвечает меню
     # («Банкротство», «Получить гайд») — меню не должно пропадать из диалога.
     if old_state in (None, "sleep", "done", "ask_status", "collect_topic", "guides", "guide_deny"):
-        if low in ("банкротство", "пройти заново"):
+        if low in ("банкротство", "банкрот", "пройти заново"):
             return _start_survey(session, user_id)
-        if low in ("получить гайд", "я подписался"):
+        # Гайды — бесплатны для подписчиков сообщества, поэтому любое слово,
+        # ведущее в этот раздел, проходит одну и ту же проверку подписки.
+        if low in ("получить гайд", "гайд", "гайды", "памятки", "я подписался"):
             if check_member is None:
                 # Сайт: проверка подписки на сообщество ВК технически недоступна —
                 # список гайдов отдаём сразу.
@@ -107,9 +109,6 @@ def respond(session, text, user_id=None, sleep_mode=False, check_member=None):
             if str(user_id).startswith("web_"):
                 return _start_survey(session, user_id)
             return _sleep_panel(session, user_id)
-        if low in ("гайд", "гайды", "памятки"):
-            return _guides(session, user_id)
-
         # Договорённости: в ВК сообщения не про банкротство бот не комментирует —
         # человек общается с юристом лично в диалоге сообщества (легаси-состояния
         # ask_status/collect_topic ведём так же). Но базовое меню должно всегда
