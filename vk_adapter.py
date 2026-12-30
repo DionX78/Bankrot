@@ -40,9 +40,12 @@ def send(vk, peer_id, text, keyboard=None):
     # пришла такая же. Поэтому при невидимом сообщении с полной клавиатурой
     # сначала отправляем пустую (у клиента клавиатура исчезает), затем саму
     # клавиатуру — она появляется заново, уже развёрнутой.
+    # Текст пересвета — одиночный пробел: ВК может отклонять невидимый
+    # символ "\u200b" (именно для этого есть фоллбэк ниже), и тогда пересвет
+    # молча не срабатывал, оставляя старое поведение.
     if message == "\u200b" and keyboard and keyboard.get("buttons"):
         try:
-            vk.messages.send(peer_id=peer_id, message=message[:4000],
+            vk.messages.send(peer_id=peer_id, message=" ",
                              random_id=random.getrandbits(31),
                              keyboard=json.dumps({"one_time": False, "buttons": []},
                                                  ensure_ascii=False))
@@ -59,18 +62,6 @@ def send(vk, peer_id, text, keyboard=None):
         kb_copy = json.loads(json.dumps(keyboard))
         if "buttons" not in kb_copy:
             kb_copy["buttons"] = []
-        # Невидимую кнопку-разделитель больше не добавляем: клавиатура и так
-        # воспринимается как новая после пустой (см. пересвет выше).
-        need_hidden = False
-            
-        # Невидимая кнопка (zero-width space) со случайной длиной, 
-        # чтобы ВК думал, что клавиатура каждый раз новая, и всегда её отрисовывал
-        if need_hidden:
-            # Невидимая кнопка (zero-width space) со случайной длиной —
-            # чтобы ВК считал клавиатуру каждый раз новой и всегда её отрисовывал.
-            hidden_char = "\u200b" * random.randint(1, 5)
-            kb_copy["buttons"].append([{"action": {"type": "text", "label": hidden_char}, "color": "secondary"}])
-        
         payload["keyboard"] = json.dumps(kb_copy, ensure_ascii=False)
         log("→ кнопки: %d рядов" % len(kb_copy.get("buttons", [])))
     else:
