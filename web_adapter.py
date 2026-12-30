@@ -1107,6 +1107,12 @@ GUIDE_FILES = {
     "chto-ne-zaberut": ("chto-ne-zaberut.pdf",
                         "Что точно не заберут при банкротстве — памятка.pdf",
                         "application/pdf"),
+    "bankrot-mfc": ("bankrot-mfc.pdf",
+                    "Банкротство МФЦ без облома — памятка.pdf",
+                    "application/pdf"),
+    "odna-kvartira": ("odna-kvartira.pdf",
+                      "Жильё при банкротстве — как точно не отдать.pdf",
+                      "application/pdf"),
 }
 
 @app.get("/guide/{slug}")

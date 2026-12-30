@@ -111,6 +111,8 @@ GUIDE_URL = config.SERVICE_URL + "/bankrot_api/guide/"
 GUIDES = {
     "otkaz-kollektory": "✅ Отказ от контактов с коллекторами",
     "chto-ne-zaberut": "🛡️ Что точно не заберут при банкротстве",
+    "bankrot-mfc": "🏛️ Банкротство МФЦ без «облома»",
+    "odna-kvartira": "🏠 Жильё при банкротстве — как точно не отдать",
 }
 
 GUIDE_LIST_TEXT = (
